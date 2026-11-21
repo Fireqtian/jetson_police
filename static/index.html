@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>城市交通多模态智能体指挥中枢</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/static/logo.svg" />
+  <link rel="stylesheet" href="/static/vendor/element-plus.css" />
+  <link rel="stylesheet" href="/static/style.css?v=20261019-em-live2" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <script type="text/x-template" id="app-tpl">
+    <div class="page">
+      <!-- ===== 登录页 ===== -->
+      <div v-if="!authed" class="login-wrap">
+        <form class="login-card" @submit.prevent="doLogin">
+          <img class="login-logo" src="/static/logo.svg" alt="系统图标" />
+          <div class="login-title">城市交通多模态智能体指挥中枢</div>
+          <el-input v-model="loginForm.user" placeholder="用户名" size="large" class="login-input" />
+          <el-input v-model="loginForm.pass" placeholder="密码" type="password" size="large" show-password class="login-input" @keyup.enter="doLogin" />
+          <el-button type="primary" size="large" class="login-btn" :loading="loginForm.loading" native-type="submit">登 录</el-button>
+          <div v-if="loginForm.err" class="login-err">{{ loginForm.err }}</div>
+        </form>
+      </div>
+
+      <!-- ===== 主框架 ===== -->
+      <div v-else class="frame">
+        <header class="app-header">
+          <div class="h-left">
+            <button class="hamburger" aria-label="切换导航" :aria-expanded="!sidebarCollapsed" @click="sidebarCollapsed = !sidebarCollapsed">☰</button>
+            <img class="brand-mark" src="/static/logo.svg" alt="系统图标" />
+            <div class="brand-text">{{ uiProfile.brand }}</div>
+            <div class="model-badges">
+              <span class="mbadge">{{ uiProfile.agent }}</span>
+              <span class="mbadge">边缘小模型</span>
+              <span class="mbadge">{{ cfg.vlm_enabled ? '本地模型按需调用' : '本地模型未启用' }}</span>
+            </div>
+          </div>
+          <div class="cockpit-status">
+            <span>本地工作台</span>
+            <span>{{ currentClock }}</span>
+            <span>已启用 {{ dash.tasks || 0 }} 项算法</span>
+            <span>今日重点 {{ dash.alerts_today || 0 }} 处</span>
+          </div>
+          <div class="h-right">
+            <el-badge :value="unread || ''" :hidden="!unread"><el-button circle size="small" class="ghost-btn" @click="notifDrawer=true">🔔</el-button></el-badge>
+            <span class="user">{{ user }}</span>
+            <el-button v-if="!authDisabled" size="small" plain @click="doLogout">退出</el-button>
+          </div>
+        </header>
+
+        <div class="app-body">
+          <aside class="app-sidebar" :class="{collapsed: sidebarCollapsed}">
+            <el-menu :default-active="view" :collapse="sidebarCollapsed" :collapse-transition="false"
+                     background-color="#001529" text-color="rgba(255,255,255,0.65)" active-text-color="#fff"
+                     unique-opened @select="onMenuSelect">
+              <template v-for="m in menuTree" :key="m.k || m.title">
+                <el-sub-menu v-if="m.children" :index="m.title">
+                  <template #title><span class="mi">{{ m.icon }}</span><span>{{ m.title }}</span></template>
+                  <el-menu-item v-for="c in m.children" :key="c.k" :index="c.k">
+                    <span>{{ c.t }}</span>
+                    <span v-if="badgeFor(c.k)" class="menu-badge">{{ badgeFor(c.k) }}</span>
+                  </el-menu-item>
+                </el-sub-menu>
+                <el-menu-item v-else :index="m.k">
+                  <span class="mi">{{ m.icon }}</span><span>{{ m.t }}</span>
+                  <span v-if="badgeFor(m.k)" class="menu-badge">{{ badgeFor(m.k) }}</span>
+                </el-menu-item>
+              </template>
+            </el-menu>
+          </aside>
+
+          <div class="app-content">
+            <div class="tabs-bar">
+              <div v-for="tab in openTabs" :key="tab.k" class="tab" :class="{on: view===tab.k}" @click="switchView(tab.k)">
+                <span class="tab-dot" :class="'tab-'+tab.k"></span>{{ tab.t }}
+                <span v-if="tab.k !== 'dashboard'" class="tab-x" @click.stop="closeTab(tab.k)">×</span>
+              </div>
+            </div>
+
+            <main class="main">
+          <safety-stream v-if="view==='safety'"></safety-stream>
+          <!-- ===== 大屏 ===== -->
+          <div v-if="view==='dashboard'" class="dash-view">
+            <div class="dash-titlebar">
+              <div>
+                <div class="dash-kicker">AI VIDEO AGENT · COMMAND CENTER</div>
+                <div class="dash-title">{{ uiProfile.title }}</div>
+                <div class="dash-subtitle"><i class="ai-dot"></i>本地视频分析 · 可追溯事件证据 · 结果须人工复核</div>
+              </div>
+              <div class="dash-actions">
+                <el-button size="small" class="ghost-btn" @click="loadDashboard">刷新</el-button>
+                <el-button size="small" class="ghost-btn" @click="runBuiltinFromDashboard">启动分析</el-button>
+              </div>
+            </div>
+
+            <div class="kpi-row">
+              <div class="kpi action-card" @click="openDashboardTarget('sources')"><div class="kpi-icon">①</div><div><div class="kpi-num">{{ dash.online_sources }}/{{ dash.sources }}</div><div class="kpi-lbl">在线数据源</div></div></div>
+              <div class="kpi action-card" @click="openDashboardTarget('det-tasks')"><div class="kpi-icon">②</div><div><div class="kpi-num">{{ dash.tasks }}</div><div class="kpi-lbl">启用算法任务</div></div></div>
+              <div class="kpi action-card" @click="openDashboardTarget('runs')"><div class="kpi-icon">③</div><div><div class="kpi-num">{{ dash.events_today }}</div><div class="kpi-lbl">今日事件</div></div></div>
+              <div class="kpi action-card" @click="openDashboardTarget('review')"><div class="kpi-icon warn">④</div><div><div class="kpi-num warm">{{ dash.pending_review }}</div><div class="kpi-lbl">待复核</div></div></div>
+              <div class="kpi action-card" @click="openDashboardTarget('alerts')"><div class="kpi-icon danger">⑤</div><div><div class="kpi-num danger">{{ dash.alerts_active }}</div><div class="kpi-lbl">活跃告警</div></div></div>
+            </div>
+
+            <div class="alarm-ribbon action-card" v-if="dash.recent_alerts && dash.recent_alerts.length" @click="openDashboardTarget('alerts')">
+              <span class="alarm-bell">▲</span>
+              <span class="ai-tag">AI 识别</span>
+              <span>最新预警</span>
+              <b>{{ dash.recent_alerts[0].title }}</b>
+              <em>{{ dash.recent_alerts[0].created_at }}</em>
+            </div>
+
+            <div class="ai-engine action-card">
+              <div class="ai-engine-left">
+                <div class="ai-brain"></div>
+                <div>
+                  <div class="ai-engine-title">AI 推理引擎 <i class="ai-dot"></i><em>{{ cfg.vlm_enabled ? '本地模型按需调用' : '模型未启用' }}</em></div>
+                  <div class="ai-engine-sub">多模态智能体 · 感知 → 推理 → 决策</div>
+                </div>
+              </div>
+              <div class="ai-models">
+                <div class="ai-model"><span class="dot dot-completed"></span>交通视觉智能体<em>视觉大模型</em></div>
+                <div class="ai-model"><span class="dot dot-completed"></span>小模型初筛<em>优先运行</em></div>
+                <div class="ai-model"><b>{{ dash.events_today || 0 }}</b><em>今日推理</em></div>
+                <div class="ai-model"><b>{{ cfg.max_concurrent_analysis || 1 }}</b><em>并发槽位</em></div>
+              </div>
+              <div class="ai-reasoning">
+                <div class="ai-reason-label"><i class="ai-dot"></i>智能体实时推理流</div>
+                <div class="ai-reason-stream">
+                  <div v-for="a in (dash.recent_alerts||[]).slice(0,3)" :key="a.id" class="ai-reason-item">
+                    <span class="ai-tag sm">推理</span><span>{{ a.title }}</span><em>{{ a.severity }}</em>
+                  </div>
+                  <div v-if="!(dash.recent_alerts && dash.recent_alerts.length)" class="ai-reason-item muted">等待智能体推理输出…</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="command-grid">
+              <section class="panel cockpit-panel left-stack">
+                <div class="panel-title"><span>①</span>智能体协同中枢</div>
+                <div class="agent-overview action-card" @click="openDashboardTarget('presets')">
+                  <b>Agent Pipeline</b>
+                  <span>小模型初筛 → VLM 复判 → 应急指挥</span>
+                </div>
+                <div class="agent-stage-list">
+                  <div class="agent-stage-card action-card" @click="openDashboardTarget('runs')">
+                    <b>{{ dash.events_today || 0 }}</b><span>视觉事件记忆</span><em>Evidence Memory</em>
+                  </div>
+                  <div class="agent-stage-card action-card" @click="openDashboardTarget('det-tasks')">
+                    <b>{{ dash.tasks || 0 }}</b><span>启用智能体</span><em>Task Agents</em>
+                  </div>
+                  <div class="agent-stage-card action-card" @click="openDashboardTarget('review')">
+                    <b>{{ dash.pending_review || 0 }}</b><span>待人工复核</span><em>Human Review</em>
+                  </div>
+                </div>
+                <div class="panel-title sub"><span>②</span>模型协同链路</div>
+                <div class="model-flow">
+                  <span>抽帧取样</span><i></i><span>小模型初筛</span><i></i><span>VLM 研判</span><i></i><span>预案生成</span>
+                </div>
+                <div class="panel-title sub"><span>③</span>源接入概览</div>
+                <div class="source-compact">
+                  <button @click="openDashboardTarget('sources')"><b>{{ dash.online_sources || 0 }}/{{ dash.sources || 0 }}</b><span>在线源</span></button>
+                  <button @click="openDashboardTarget('alerts')"><b>{{ dash.alerts_active || 0 }}</b><span>活跃告警</span></button>
+                </div>
+              </section>
+
+              <section class="panel cockpit-panel dashboard-video-panel">
+                <div class="panel-title"><span>③</span>热点监控</div>
+                <div v-if="recentUploadVideo" class="dashboard-video-content">
+                  <div class="dashboard-video-name" :title="recentUploadVideo.filename">{{ recentUploadVideo.filename || recentUploadVideo.id }}</div>
+                  <video :key="recentUploadVideo.id" :src="localVideoUrl(recentUploadVideo)" controls autoplay muted loop playsinline preload="metadata" class="dashboard-video-player"></video>
+                  <div class="dashboard-video-meta">监控状态 · {{ statusText(recentUploadVideo.status) }}</div>
+                </div>
+                <div v-else class="dashboard-video-empty">
+                  <span>暂无监控画面</span>
+                  <el-button size="small" class="ghost-btn" @click="openDashboardTarget('runs')">查看监控</el-button>
+                </div>
+              </section>
+
+              <section class="panel cockpit-panel right-stack">
+                <div class="panel-title"><span>④</span>预警与预测区</div>
+                <div class="level-cards">
+                  <div class="level-card red action-card" @click="openRiskLevel('L3')"><b>{{ dash.alerts_by_level?.L3 || 0 }}</b><span>L3 待处理</span></div>
+                  <div class="level-card orange action-card" @click="openRiskLevel('L2')"><b>{{ dash.alerts_by_level?.L2 || 0 }}</b><span>L2 待处理</span></div>
+                  <div class="level-card yellow action-card" @click="openRiskLevel('L1')"><b>{{ dash.alerts_by_level?.L1 || 0 }}</b><span>L1 待处理</span></div>
+                </div>
+                <div class="trend-card action-card" @click="openDashboardTarget('reports')">
+                  <div class="trend-head"><span>近7日候选事件</span><b>实际记录</b></div>
+                  <div v-if="dash.daily_events?.some(day => day.count > 0)" class="sparkline" aria-label="近7日实际候选事件数量"><i v-for="day in dash.daily_events" :key="day.day" :title="day.day + '：' + day.count" :style="{height: (day.count / Math.max(1,...dash.daily_events.map(item => item.count)) * 100) + '%'}"></i></div>
+                  <p v-else class="empty-hint center">近7日暂无候选事件</p>
+                </div>
+                <div class="panel-title sub"><span>⑤</span>最近告警</div>
+                <div v-for="a in dash.recent_alerts.slice(0, 5)" :key="a.id" class="alert-line action-card" :class="'sev-'+a.severity" @click="openDashboardTarget('alerts')">
+                  <el-tag size="small" :type="lvlColor(a.severity)">{{ a.severity }}</el-tag>
+                  <span class="alert-title">{{ a.title }}</span>
+                  <span class="muted">{{ a.created_at }}</span>
+                </div>
+                <div v-if="!dash.recent_alerts || !dash.recent_alerts.length" class="empty-hint center">暂无告警</div>
+              </section>
+            </div>
+
+            <div class="bottom-grid">
+              <section class="panel cockpit-panel">
+                <div class="panel-title"><span>⑥</span>智能问答与快捷指令</div>
+                <div class="ai-box">
+                  <div class="ai-line">问：{{ aiQuestion }}</div>
+                  <div class="ai-answer">答：{{ aiAnswer }}</div>
+                  <div class="quick-actions">
+                    <button @click="askDashboard('当前告警态势如何？')">告警态势</button>
+                    <button @click="askDashboard('待复核任务怎么处理？')">复核建议</button>
+                    <button @click="askDashboard('数据源在线情况如何？')">数据源状态</button>
+                    <button @click="askDashboard('刷新指挥中枢')">刷新态势</button>
+                  </div>
+                </div>
+              </section>
+              <section class="panel cockpit-panel">
+                <div class="panel-title"><span>⑦</span>智能处置与应急预案</div>
+                <div class="plan-list">
+                  <div class="action-card" @click="openDashboardTarget('emergency')"><b>L3</b><span>立即上报并推送 Webhook</span><em>应急指挥</em></div>
+                  <div class="action-card" @click="openDashboardTarget('review')"><b>L2</b><span>进入复核队列并站内通知</span><em>复核处理</em></div>
+                  <div class="action-card" @click="openDashboardTarget('samples')"><b>L1</b><span>归档观察并生成样本</span><em>样本回流</em></div>
+                </div>
+              </section>
+              <section class="panel cockpit-panel">
+                <div class="panel-title"><span>⑧</span>多维报告智能生成区</div>
+                <div class="report-preview action-card" @click="openDashboardTarget('reports')">
+                  <div class="paper"></div>
+                  <div>
+                    <p>交通事件日报</p>
+                    <el-button size="small" class="ghost-btn" @click="switchView('reports')">生成报告</el-button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- ===== 数据源 ===== -->
+          <div v-if="view==='sources'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">数据源管理</div>
+              <el-button type="primary" size="small" @click="openSourceCreate">+ 新增视频源</el-button>
+              <el-button size="small" @click="switchView('runs')">上传离线视频</el-button>
+              <el-button size="small" @click="loadSources">刷新</el-button>
+              <el-button size="small" @click="refreshPreview">刷新预览</el-button>
+            </div>
+            <el-table :data="sourcesItems" stripe size="small">
+              <el-table-column prop="name" label="名称" min-width="120" />
+              <el-table-column prop="kind" label="类型" width="80" />
+              <el-table-column label="预览" width="150">
+                <template #default="s">
+                  <button v-if="s.row.online && nativeVideoUrl(s.row)" class="src-thumb direct-thumb" @click="openPreview(s.row)">直连预览</button>
+                  <img v-else-if="s.row.online" :src="'/api/sources/'+s.row.id+'/frame?t='+previewNonce" class="src-thumb" @click="openPreview(s.row)" @error="$event.target.style.visibility='hidden'" />
+                  <span v-else class="muted">离线</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="uri" label="地址" min-width="220" show-overflow-tooltip />
+              <el-table-column prop="address" label="位置描述" min-width="120" show-overflow-tooltip />
+              <el-table-column label="定位" width="150"><template #default="s">{{ hasSourceLngLat(s.row) ? s.row.lat+','+s.row.lng : '—' }}</template></el-table-column>
+              <el-table-column label="状态" width="90"><template #default="s"><span class="dot" :class="s.row.online?'dot-completed':'dot-offline'"></span> {{ s.row.online?'在线':'离线' }}</template></el-table-column>
+              <el-table-column label="操作" width="280">
+                <template #default="s">
+                  <el-button size="small" link @click="openSourceEdit(s.row)">定位</el-button>
+                  <el-button size="small" link @click="testSource(s.row.id)">测试</el-button>
+                  <el-button size="small" link type="primary" @click="startSourceRun(s.row.id)">运行理解</el-button>
+                  <el-button size="small" link type="danger" @click="delSource(s.row.id)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+
+          <!-- ===== 算法任务 ===== -->
+          <div v-if="view==='det-tasks'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">算法任务（零样本）</div>
+              <el-button type="primary" size="small" @click="openTaskDlg()">+ 新建零样本任务</el-button>
+              <el-button size="small" @click="loadDetTasks">刷新</el-button>
+            </div>
+            <div class="events">
+              <div v-for="t in detTasks" :key="t.id" class="event-card sev-none">
+                <div class="event-body">
+                  <el-tag size="small" :type="t.kind==='builtin9'?'info':'success'" effect="dark">{{ t.kind==='builtin9'?'内置':'零样本' }}</el-tag>
+                  <span class="file-name">{{ t.name }}</span>
+                  <span v-if="t.kind!=='builtin9'" class="muted">| 对象：{{ fmtArr(t.target_objects) || '—' }}</span>
+                  <span class="muted">| {{ JSON.parse(t.require_review||1)?'二次复核':'免复核' }}</span>
+                  <div class="event-desc muted" v-if="t.kind!=='builtin9'">{{ (t.prompt||'').slice(0,80) }}</div>
+                </div>
+                <div class="detail-actions">
+                  <el-button v-if="t.kind!=='builtin9'" size="small" type="primary" plain @click="openRunDlg(t.id)">运行</el-button>
+                  <el-button v-if="t.kind!=='builtin9'" size="small" link type="danger" @click="delDetTask(t.id)">删除</el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== 智能体库 ===== -->
+          <div v-if="view==='presets'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">智能体库</div>
+              <el-button size="small" @click="loadPresets">刷新</el-button>
+            </div>
+            <div class="preset-grid">
+              <div v-for="p in presetsItems" :key="p.id" class="preset-card">
+                <div class="preset-head"><span class="file-name">{{ p.name }}</span><el-tag size="small" :type="lvlColor(p.suggest_level)">{{ p.suggest_level }}</el-tag></div>
+                <div class="preset-skills"><span v-for="s in skillsFor(p.id)" :key="s" class="skill-tag"><i class="ai-dot"></i>{{ s }}</span></div>
+                <div class="muted">目标：{{ p.target_objects.join('、') }}</div>
+                <div class="event-desc">{{ p.prompt }}</div>
+                <el-button size="small" type="primary" plain @click="openTaskDlg(p)">启用为任务</el-button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== 误报优化 ===== -->
+          <div v-if="view==='filters'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">误报优化 <span class="muted">启用 {{ filterStats.enabled||0 }} / 命中 {{ filterStats.hits||0 }}</span></div>
+              <el-button type="primary" size="small" @click="openFilterDlg">+ 新建规则</el-button>
+              <el-button size="small" @click="loadFilters">刷新</el-button>
+            </div>
+            <el-table :data="filterRules" stripe size="small">
+              <el-table-column prop="name" label="名称" min-width="140" />
+              <el-table-column prop="rule_type" label="类型" width="110" />
+              <el-table-column prop="scope" label="作用域" width="90" />
+              <el-table-column prop="params_json" label="参数" min-width="220" show-overflow-tooltip />
+              <el-table-column prop="hit_count" label="命中" width="80" />
+              <el-table-column label="状态" width="80"><template #default="s"><el-tag size="small" :type="s.row.enabled?'success':'info'">{{ s.row.enabled?'启用':'停用' }}</el-tag></template></el-table-column>
+              <el-table-column label="操作" width="80"><template #default="s"><el-button size="small" link type="danger" @click="delFilterRule(s.row.id)">删除</el-button></template></el-table-column>
+            </el-table>
+          </div>
+
+          <!-- ===== 运行记录 ===== -->
+          <div v-if="view==='runs'" class="tasks-view">
+            <aside class="sidebar">
+              <div class="side-title">上传并运行</div>
+              <el-select v-model="uploadTask" size="small" style="width:100%;margin-bottom:8px" @change="persistUploadTask">
+                <el-option v-for="t in detTasks" :key="t.id" :label="t.name" :value="t.id" />
+              </el-select>
+              <el-upload drag :show-file-list="false" :http-request="customUpload" :before-upload="beforeUpload" accept="video/*" :disabled="uploading" class="uploader">
+                <div class="upload-icon">⬆️</div><div class="upload-text">拖拽视频 / <em>点击</em></div>
+                <div class="upload-tip">mp4/mov/avi · ≤ {{ cfg.max_upload_mb }}MB</div>
+              </el-upload>
+              <el-button size="small" type="primary" plain style="width:100%;margin-top:8px" @click="openRunDlg(uploadTask)">运行在线视频 URL</el-button>
+              <div class="side-title">历史运行 <span class="muted">({{ tasks.length }})</span></div>
+              <div class="hist-list">
+                <div v-for="t in tasks" :key="t.id" class="hist-item" :class="{active: curTask && curTask.id===t.id}" @click="selectTask(t.id)">
+                  <div class="hist-name" :title="t.filename">{{ t.filename }}</div>
+                  <div class="hist-meta"><span class="dot" :class="'dot-'+t.status"></span><span>{{ statusText(t.status) }}</span><span v-if="t.event_count" class="hist-evt">{{ t.event_count }}事件</span><span v-if="t.pending_review" class="hist-rev">{{ t.pending_review }}待复核</span></div>
+                </div>
+              </div>
+            </aside>
+            <section class="detail">
+              <div v-if="!curTask" class="placeholder"><div class="ph-icon">📹</div><div class="ph-title">选择或上传一个视频</div></div>
+              <div v-else>
+                <div class="detail-head">
+                  <div class="detail-title"><span class="file-name">{{ curTask.filename }}</span><span class="dot dot-lg" :class="'dot-'+curTask.status"></span><el-tag size="small" :type="statusType(curTask.status)" effect="plain">{{ statusText(curTask.status) }}</el-tag><span class="muted">{{ fmtDur(curTask.duration_sec) }}</span></div>
+                  <div><el-button v-if="isActive(curTask.status)" size="small" type="warning" plain @click="cancelTask">取消</el-button><el-button size="small" type="danger" plain @click="delTask">删除</el-button></div>
+                </div>
+                <video v-if="taskMedia.localUrl" :src="taskMedia.localUrl" controls preload="metadata" class="video-player"></video>
+                <iframe v-else-if="taskMedia.nativeUrl" :src="taskMedia.nativeUrl" class="video-player native-video-frame" allow="autoplay; fullscreen" loading="eager"></iframe>
+                <img v-else-if="taskMedia.proxyUrl" :src="taskMedia.proxyUrl" class="video-player stream-player" />
+                <el-progress v-if="curTask.progress>0" :percentage="curTask.progress" :status="curTask.status==='completed'?'success':curTask.status==='cancelled'?'info':undefined" :stroke-width="10" />
+                <div class="pipeline-metrics">
+                  <template v-if="curTask.det_task_id === 'safety-stream'">
+                    <div><b>{{ curTask.sampled_frames || 0 }}</b><span>逐帧检测</span></div>
+                    <div><b>{{ curEvents.length }}</b><span>刀具/打架事件</span></div>
+                    <div><b>{{ curTask.vlm_checked_frames || 0 }}</b><span>大模型描述</span></div>
+                  </template>
+                  <template v-else>
+                    <div><b>{{ curTask.sampled_frames || 0 }}</b><span>抽帧</span></div>
+                    <div><b>{{ curTask.edge_checked_frames || 0 }}</b><span>小模型初筛</span></div>
+                    <div><b>{{ curTask.vlm_checked_frames || 0 }}</b><span>VLM复判</span></div>
+                  </template>
+                </div>
+                <section v-if="curTask.det_task_id === 'safety-stream'" class="scene-description-box">
+                  <div class="scene-description-head"><strong>场景判断</strong><el-tag size="small" :type="curTask.scene_description_status === 'ready' ? 'success' : curTask.scene_description_status === 'failed' ? 'danger' : 'info'" effect="plain">{{ curTask.scene_description_status === 'ready' ? '已生成' : curTask.scene_description_status === 'running' ? '判断中' : curTask.scene_description_status === 'disabled' ? '未启用' : curTask.scene_description_status === 'failed' ? '判断失败' : '暂无结果' }}</el-tag></div>
+                  <p>{{ curTask.scene_description || (curTask.scene_description_status === 'running' ? '正在判断场景…' : curTask.scene_description_status === 'disabled' ? '大模型未启用。' : curTask.scene_description_status === 'failed' ? '判断失败：' + (curTask.error || '请查看服务端日志。') : '暂无场景判断结果') }}</p>
+                  <div v-if="curTask.scene_risk_level" class="scene-risk-row"><span>风险分级</span><el-tag size="small" effect="dark" :type="curTask.scene_risk_level === '低' ? 'primary' : curTask.scene_risk_level === '中' ? 'success' : 'danger'">{{ curTask.scene_risk_level }}</el-tag></div>
+                </section>
+                <div class="vlm-output-panel">
+                  <div class="vlm-output-head">
+                    <div><span class="vlm-led" :class="'vlm-'+vlmRunState(curTask).state"></span><b>VLM 最近输出</b></div>
+                    <em>{{ curTask.last_vlm_at ? '更新于 ' + String(curTask.last_vlm_at).slice(11, 19) : '等待首轮推理' }}</em>
+                  </div>
+                  <div class="vlm-latest">
+                    <el-tag size="small" :type="vlmRunState(curTask).type" effect="plain">{{ vlmRunState(curTask).label }}</el-tag>
+                    <el-tag v-if="curTask.last_vlm_at" size="small" :type="vlmTag({status: curTask.last_vlm_status, event_type: curTask.last_vlm_event_type}).type" :effect="vlmTag({status: curTask.last_vlm_status, event_type: curTask.last_vlm_event_type}).effect">{{ vlmTag({status: curTask.last_vlm_status, event_type: curTask.last_vlm_event_type}).label }}</el-tag>
+                    <span v-if="curTask.last_vlm_at && curTask.last_vlm_status === 'called'" class="vlm-conf">置信度 {{ curTask.last_vlm_confidence || '-' }}</span>
+                    <el-button v-if="curTask.last_vlm_output" class="vlm-raw-btn" link size="small" @click="vlmRawOpen = !vlmRawOpen">{{ vlmRawOpen ? '收起原始输出' : '原始输出' }}</el-button>
+                  </div>
+                  <p class="vlm-latest-text">{{ vlmSummary(curTask.last_vlm_output) || '等待模型返回首轮结果…' }}</p>
+                  <pre v-if="vlmRawOpen && curTask.last_vlm_output" class="vlm-output-text">{{ curTask.last_vlm_output }}</pre>
+                  <div class="vlm-log" v-if="vlmLog.length">
+                    <div class="vlm-log-head">
+                      <span>推理时间线</span>
+                      <span class="vlm-log-stats"><span v-if="vlmLogStats.detected">检出 <b>{{ vlmLogStats.detected }}</b> 个事件</span><span v-if="vlmLogStats.avg"> · 平均 {{ vlmLogStats.avg }}s/次</span></span>
+                    </div>
+                    <div class="vlm-log-list">
+                      <div v-for="g in vlmLogGroups" :key="g.id" class="vlm-log-group" :class="{ 'is-event': g.tag.effect === 'dark', 'is-muted': g.latest.status !== 'called', 'is-expandable': g.items.length > 1 }">
+                        <div class="vlm-log-row" @click="toggleVlmGroup(g)">
+                          <span class="vlm-log-ts">{{ fmtTs(g.from) }}<template v-if="g.items.length > 1"> – {{ fmtTs(g.to) }}</template></span>
+                          <el-tag size="small" :type="g.tag.type" :effect="g.tag.effect">{{ g.tag.label }}</el-tag>
+                          <span class="vlm-log-text">{{ g.latest.summary }}</span>
+                          <span class="vlm-log-side">
+                            <span v-if="g.items.length > 1" class="vlm-log-count">×{{ g.items.length }}</span>
+                            <span v-if="g.latest.latency_ms" class="vlm-log-lat">{{ (g.latest.latency_ms / 1000).toFixed(1) }}s</span>
+                          </span>
+                        </div>
+                        <div v-if="vlmLogOpen[g.id]" class="vlm-log-sub">
+                          <div v-for="l in g.items" :key="l.t + '@' + l.ts" class="vlm-log-subrow"><span class="vlm-log-ts">{{ fmtTs(l.ts) }}</span><span class="vlm-log-text">{{ l.summary }}</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="curTask.det_task_id === 'safety-stream'" class="event-desc">检测链路：逐帧 TensorRT 刀具检测 + X3D 打架动作识别；出现红框即记录事件与截图，再由大模型核实并补充描述。</div>
+                <div v-if="curTask.det_task_id !== 'safety-stream'" class="event-desc">检测链路：按间隔抽取最新帧；优先调用小模型初筛，接口异常自动熔断并回退本地规则；{{ cfg.vlm_enabled ? 'VLM复判已开启' : 'VLM未开启，应急方案走本地模板' }}</div>
+                <div class="events-head">事件 <span class="muted">({{ curEvents.length }})</span></div>
+                <div class="events">
+                  <div v-for="ev in curEvents" :key="ev.id" class="event-card" :class="['sev-'+(ev.severity||'none'), {'low-risk-filtered': isLowRiskFilteredEvent(ev)}]" @click="openReview(ev)">
+                    <div class="event-time">{{ fmtTs(ev.timestamp_sec) }}</div>
+                    <div class="event-shot" v-if="ev.snapshot_path"><img :src="'/snapshots/'+ev.snapshot_path" /></div>
+                    <div class="event-body">
+                      <el-tag size="small" :type="evtColor(ev.event_type)" effect="dark">{{ ev.event_type === '场景高风险复核' ? '风险场景' : ev.event_type }}</el-tag>
+                      <el-tag v-if="ev.severity" size="small" :type="lvlColor(ev.severity)" effect="plain">{{ ev.severity }}</el-tag>
+                      <el-tag size="small" :type="revColor(ev.review_status)" effect="plain">{{ revLabel(ev.review_status) }}</el-tag>
+                      <el-tag v-if="ev.gallery_match" size="small" type="danger" effect="plain">底库:{{ ev.gallery_match }}</el-tag>
+                      <div class="event-desc">{{ ev.description }}</div>
+                    </div>
+                    <span v-if="isLowRiskFilteredEvent(ev)" class="low-risk-filter-badge">低风险过滤</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ===== 告警 ===== -->
+          <div v-if="view==='alerts'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">告警中心 <span class="muted">活跃 {{ alertStats.active||0 }} / 今日 {{ alertStats.today||0 }}</span></div>
+              <el-radio-group v-model="alertFilter.status" size="small" @change="loadAlerts"><el-radio-button label="active">活跃</el-radio-button><el-radio-button label="acked">已认领</el-radio-button><el-radio-button label="resolved">已解决</el-radio-button><el-radio-button label="">全部</el-radio-button></el-radio-group>
+              <el-button size="small" @click="loadAlerts">刷新</el-button>
+            </div>
+            <div class="events">
+              <div v-for="a in alertItems" :key="a.id" class="event-card alert-card" :class="'sev-'+(a.severity||'none')">
+                <div class="event-shot" v-if="a.snapshot_path"><img :src="snapshotUrl(a.snapshot_path)" /></div>
+                <div class="event-body alert-body">
+                  <el-tag size="small" :type="lvlColor(a.severity)" effect="dark">{{ a.severity }} {{ lvlLabel(a.severity) }}</el-tag>
+                  <el-tag size="small" :type="alertStatusType(a.status)" effect="plain">{{ alertStatusLabel(a.status) }}</el-tag>
+                  <span class="muted">{{ a.created_at || '时间未知' }}</span>
+                  <span class="muted" v-if="a.source_name">源：{{ a.source_name }}</span>
+                  <div class="event-desc">{{ a.title }} — {{ a.message }}</div>
+                  <div class="alert-extra">
+                    <span v-if="a.event_type">事件：{{ a.event_type }}</span>
+                    <span v-if="a.timestamp_sec !== null && a.timestamp_sec !== undefined">时间点：{{ fmtTs(a.timestamp_sec) }}</span>
+                    <span v-if="a.source_address">位置：{{ a.source_address }}</span>
+                    <span v-if="a.assigned_to">处理人：{{ a.assigned_to }}</span>
+                    <span v-if="a.ack_comment">认领备注：{{ a.ack_comment }}</span>
+                    <span v-if="a.resolve_comment">解决备注：{{ a.resolve_comment }}</span>
+                  </div>
+                </div>
+                <div class="detail-actions">
+                  <el-button size="small" type="primary" plain @click="openEmergencyFromAlert(a)">生成方案</el-button>
+                  <template v-if="a.status==='active'">
+                    <el-button size="small" type="warning" plain @click="ackAlert(a.id)">认领</el-button>
+                    <el-button size="small" type="success" plain @click="resolveAlert(a.id)">解决</el-button>
+                  </template>
+                </div>
+              </div>
+              <div v-if="!alertItems.length" class="empty-hint center">该筛选下暂无告警</div>
+            </div>
+          </div>
+
+          <!-- ===== 复核台 ===== -->
+          <div v-if="view==='review'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">人工复核 <span class="muted">待复核 {{ rvStats.pending||0 }}</span></div>
+              <el-radio-group v-model="rvFilter.status" size="small" @change="loadReview"><el-radio-button label="pending">待复核</el-radio-button><el-radio-button label="confirmed">已确认</el-radio-button><el-radio-button label="rejected">已驳回</el-radio-button><el-radio-button label="escalated">已升级</el-radio-button><el-radio-button label="">全部</el-radio-button></el-radio-group>
+              <el-select v-model="rvFilter.level" size="small" clearable placeholder="级别" style="width:110px" @change="loadReview"><el-option label="L3 紧急" value="L3" /><el-option label="L2 警告" value="L2" /><el-option label="L1 提示" value="L1" /></el-select>
+            </div>
+            <div class="events">
+              <div v-for="ev in reviewItems" :key="ev.id" class="event-card review-card" :class="'sev-'+(ev.severity||'none')" @click="openReview(ev)">
+                <div class="event-time">{{ fmtTs(ev.timestamp_sec) }}</div>
+                <div class="event-shot" v-if="ev.snapshot_path"><img :src="snapshotUrl(ev.snapshot_path)" /></div>
+                <div class="event-body"><el-tag size="small" :type="evtColor(ev.event_type)" effect="dark">{{ ev.event_type }}</el-tag><el-tag v-if="ev.severity" size="small" :type="lvlColor(ev.severity)">{{ ev.severity }}</el-tag><el-tag size="small" :type="revColor(ev.review_status)" effect="plain">{{ revLabel(ev.review_status) }}</el-tag><span class="muted">{{ ev.filename || ev.source_id || '未知来源' }}</span><div class="event-desc">{{ ev.description || '暂无描述' }}</div></div>
+              </div>
+              <div v-if="!reviewItems.length" class="empty-hint center">该筛选下暂无事件</div>
+            </div>
+          </div>
+
+          <!-- ===== 底库 ===== -->
+          <div v-if="view==='gallery'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">底库管理（VLM 语义匹配）</div>
+              <el-button type="primary" size="small" @click="openGalleryDlg">+ 新建底库</el-button>
+              <el-button size="small" @click="loadGalleries">刷新</el-button>
+            </div>
+            <div v-for="g in galleries" :key="g.id" class="gallery-box">
+              <div class="gallery-head"><span class="file-name">{{ g.name }}</span><span class="muted">{{ g.item_count }} 条</span><el-button size="small" link type="danger" @click="delGallery(g.id)">删除库</el-button></div>
+              <div class="gallery-items">
+                <div v-for="it in g._items" :key="it.id" class="gallery-item"><span>· {{ it.content }}</span><el-button size="small" link type="danger" @click="delGalleryItem(it.id, g)">×</el-button></div>
+                <div class="add-item"><el-input v-model="g._newItem" size="small" placeholder="新增关注目标描述，如 黑色无牌厢式货车" @keyup.enter="addGalleryItem(g)"><template #append><el-button size="small" @click="addGalleryItem(g)">加</el-button></template></el-input></div>
+              </div>
+            </div>
+            <div v-if="!galleries.length" class="empty-hint center">暂无底库。新建后，在「算法任务」里关联即可启用匹配。</div>
+          </div>
+
+          <!-- ===== 样本 ===== -->
+          <div v-if="view==='samples'" class="panel">
+            <div class="stat-row">
+              <div class="stat-card"><div class="stat-num">{{ sampleStats.pos }}</div><div class="stat-lbl">正样本</div></div>
+              <div class="stat-card"><div class="stat-num neg">{{ sampleStats.neg }}</div><div class="stat-lbl">负样本(误报)</div></div>
+              <div class="stat-card"><div class="stat-num">{{ sampleStats.unexported }}</div><div class="stat-lbl">待导出</div></div>
+              <el-button type="primary" @click="exportSamples" :loading="exporting" :disabled="!sampleStats.unexported">导出 交通视觉智能体 数据集</el-button>
+            </div>
+            <div class="events">
+              <div v-for="s in sampleItems" :key="s.id" class="event-card" :class="s.label==='pos'?'sev-L3':'sev-L1'">
+                <div class="event-shot"><img :src="'/samples-img/'+s.image_path" @error="$event.target.style.display='none'" /></div>
+                <div class="event-body"><el-tag size="small" :type="s.label==='pos'?'success':'info'" effect="dark">{{ s.label==='pos'?'正':'负' }}</el-tag><el-tag size="small" :type="evtColor(s.event_type)" effect="plain">{{ s.event_type }}</el-tag><el-tag v-if="s.exported" size="small" type="success" effect="plain">已导出</el-tag></div>
+              </div>
+              <div v-if="!sampleItems.length" class="empty-hint center">暂无样本（去复核台确认/驳回事件即可生成）</div>
+            </div>
+            <div v-if="exports.length" class="exports-box">
+              <div class="side-title">已导出数据集</div>
+              <div v-for="e in exports" :key="e.name" class="export-item"><span class="file-name">{{ e.name }}</span><span class="muted">{{ (e.size/1048576).toFixed(1) }}MB</span><a class="dl-link" :href="'/api/samples/exports/'+e.name+'/download'" :download="e.name">下载</a></div>
+            </div>
+          </div>
+
+          <!-- ===== 报表中心 ===== -->
+          <div v-if="view==='reports'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">报表中心</div>
+              <el-button size="small" @click="loadReports">刷新7日</el-button>
+              <el-button size="small" @click="generateReport('daily')">日报</el-button>
+              <el-button size="small" @click="generateReport('weekly')">周报</el-button>
+              <el-button size="small" @click="generateReport('monthly')">月报</el-button>
+              <a class="dl-link" href="/api/reports/export?kind=events&days=7">导出事件CSV</a>
+            </div>
+            <div v-if="report" class="stat-row">
+              <div class="stat-card"><div class="stat-num">{{ report.kpi.events }}</div><div class="stat-lbl">区间事件</div></div>
+              <div class="stat-card"><div class="stat-num danger">{{ report.kpi.alerts }}</div><div class="stat-lbl">区间告警</div></div>
+              <div class="stat-card"><div class="stat-num">{{ report.kpi.online_rate }}%</div><div class="stat-lbl">设备在线率</div></div>
+              <div class="stat-card"><div class="stat-num neg">{{ report.kpi.false_alarm_rate }}%</div><div class="stat-lbl">人工误报率</div></div>
+              <div class="stat-card"><div class="stat-num">{{ report.kpi.filter_hits }}</div><div class="stat-lbl">规则拦截</div></div>
+            </div>
+            <div v-if="report" class="dash-cols">
+              <div class="panel inner-panel">
+                <div class="side-title">7日趋势</div>
+                <div v-for="d in report.trend" :key="d.day" class="trend-line"><span>{{ d.day }}</span><div class="bar"><i :style="{width: Math.min(100,(d.events+1)*10)+'%'}"></i></div><b>{{ d.events }}</b><em>{{ d.alerts }}告警</em></div>
+              </div>
+              <div class="panel inner-panel">
+                <div class="side-title">类型分布</div>
+                <div v-for="t in report.by_type" :key="t.event_type" class="alert-line"><el-tag size="small" :type="evtColor(t.event_type)">{{ t.event_type }}</el-tag><span class="alert-title">{{ t.count }}</span></div>
+              </div>
+            </div>
+            <div v-if="reportDoc" class="report-doc">
+              <div class="side-title">自动结论</div>
+              <div v-for="c in reportDoc.conclusions" :key="c" class="event-desc">{{ c }}</div>
+            </div>
+          </div>
+
+          <!-- ===== 准确率评测 ===== -->
+          <div v-if="view==='benchmark'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">准确率评测</div>
+              <el-button size="small" @click="loadBenchmarkInfo">刷新</el-button>
+              <el-button type="primary" size="small" :loading="benchmarkRunning" @click="runBenchmark">开始评测</el-button>
+            </div>
+            <div v-if="benchmarkInfo" class="event-desc">数据集：{{ benchmarkInfo.name || benchmarkInfo.message }} · 样本 {{ benchmarkInfo.samples }}</div>
+            <div v-if="benchmarkResult && benchmarkResult.ok" class="stat-row">
+              <div class="stat-card"><div class="stat-num">{{ benchmarkResult.metrics.accuracy }}</div><div class="stat-lbl">Accuracy</div></div>
+              <div class="stat-card"><div class="stat-num">{{ benchmarkResult.metrics.macro_f1 }}</div><div class="stat-lbl">Macro F1</div></div>
+              <div class="stat-card"><div class="stat-num">{{ benchmarkResult.valid }}</div><div class="stat-lbl">有效样本</div></div>
+              <div class="stat-card"><div class="stat-num">{{ benchmarkResult.elapsed_sec }}s</div><div class="stat-lbl">耗时</div></div>
+            </div>
+            <el-table v-if="benchmarkResult && benchmarkResult.ok" :data="benchmarkResult.metrics.per_class" size="small" stripe>
+              <el-table-column prop="label" label="类别" />
+              <el-table-column prop="precision" label="Precision" />
+              <el-table-column prop="recall" label="Recall" />
+              <el-table-column prop="f1" label="F1" />
+              <el-table-column prop="tp" label="TP" /><el-table-column prop="fp" label="FP" /><el-table-column prop="fn" label="FN" />
+            </el-table>
+            <div v-if="benchmarkResult && !benchmarkResult.ok" class="empty-hint center">{{ benchmarkResult.message }}</div>
+          </div>
+
+          <!-- ===== 压力测试 ===== -->
+          <div v-if="view==='stress'" class="panel">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">多路压力测试</div>
+              <el-select v-model="stressForm.task_id" size="small" placeholder="选择一个历史视频" style="width:240px"><el-option v-for="t in tasks" :key="t.id" :label="t.filename" :value="t.id" /></el-select>
+              <el-input v-model.number="stressForm.concurrency" size="small" style="width:110px" placeholder="并发" />
+              <el-input v-model.number="stressForm.frames_per_stream" size="small" style="width:130px" placeholder="每路帧数" />
+              <el-button type="primary" size="small" :loading="stressRunning" @click="runStress">开始压测</el-button>
+            </div>
+            <div v-if="stressResult" class="stat-row">
+              <div class="stat-card"><div class="stat-num">{{ stressResult.throughput_fps }}</div><div class="stat-lbl">吞吐 FPS</div></div>
+              <div class="stat-card"><div class="stat-num">{{ stressResult.avg_latency_sec }}s</div><div class="stat-lbl">平均延迟</div></div>
+              <div class="stat-card"><div class="stat-num">{{ stressResult.p95_latency_sec }}s</div><div class="stat-lbl">P95</div></div>
+              <div class="stat-card"><div class="stat-num">{{ stressResult.mem_peak_mb }}MB</div><div class="stat-lbl">内存峰值</div></div>
+            </div>
+          </div>
+
+          <!-- ===== 应急指挥 ===== -->
+          <div v-if="view==='emergency'" class="panel em-page">
+            <div class="toolbar">
+              <div class="side-title" style="margin:0">应急指挥 <span class="muted">{{ emergency.vlm_enabled ? ('模型 ' + emergency.model) : '本地模板模式' }}</span></div>
+              <span class="em-live"><i></i>实时态势<template v-if="emSituation"> · 更新于 {{ String(emSituation.now).slice(11, 19) }}</template></span>
+              <el-button size="small" @click="loadEmergency">刷新</el-button>
+            </div>
+
+            <div class="em-live-strip">
+              <div class="em-live-kpi danger">
+                <span>活跃告警</span><b>{{ emSituation ? emSituation.active_alerts : '—' }}</b>
+                <em v-if="emSituation">L3 {{ emSituation.levels.L3 }} · L2 {{ emSituation.levels.L2 }} · L1 {{ emSituation.levels.L1 }}</em>
+              </div>
+              <div class="em-live-kpi warn"><span>近 1 小时事件</span><b>{{ emSituation ? emSituation.events_last_hour : '—' }}</b><em>非正常事件</em></div>
+              <div class="em-live-kpi blue"><span>今日事件</span><b>{{ emSituation ? emSituation.events_today : '—' }}</b><em>含已处置</em></div>
+              <div class="em-live-kpi green">
+                <span>进行中检测</span><b>{{ emSituation ? (emSituation.running_runs.length + emSituation.running_streams.length) : '—' }}</b>
+                <em v-if="emSituation">离线 {{ emSituation.running_runs.length }} · 巡检 {{ emSituation.running_streams.length }}</em>
+              </div>
+            </div>
+
+            <div class="em-layout">
+              <aside class="em-alerts">
+                <div class="em-head"><b>实时告警</b><span>点击生成该告警的指挥方案</span></div>
+                <div v-if="emSituation && !emSituation.alerts.length" class="em-empty">当前没有活跃告警</div>
+                <transition-group name="em-list" tag="div" class="em-alert-list">
+                  <div v-for="a in (emSituation ? emSituation.alerts : [])" :key="a.id" class="em-alert" :class="['sev-' + (a.severity || 'L1'), { selected: String(a.id) === emergencyForm.alert_id }]" @click="selectEmergencyAlert(a)">
+                    <img v-if="a.snapshot_path" :src="'/snapshots/' + a.snapshot_path" loading="lazy" @error="$event.target.style.visibility='hidden'" />
+                    <div class="em-alert-body">
+                      <div class="em-alert-top"><el-tag size="small" :type="lvlColor(a.severity)" effect="dark">{{ a.severity }}</el-tag><b>{{ a.event_type || a.title }}</b><span v-if="a.count > 1" class="em-alert-count">×{{ a.count }}</span></div>
+                      <div class="em-alert-meta">{{ a.source_name || a.source_id || '未绑定数据源' }} · {{ fmtAgo(a.created_at) }}</div>
+                      <div v-if="a.count > 1" class="em-alert-meta">同类告警 {{ a.count }} 条 · 首次 {{ fmtAgo(a.first_at) }}</div>
+                    </div>
+                  </div>
+                </transition-group>
+              </aside>
+
+              <div class="em-main">
+                <div class="emergency-grid">
+                  <section class="em-card">
+                    <div class="em-head"><b>一键执行</b><span>接入视频 → 检出首个风险事件 → 自动生成方案</span></div>
+                    <div class="em-form">
+                      <el-select v-model="emergencyExecute.source_id" size="small" filterable clearable placeholder="选择数据源">
+                        <el-option v-for="s in sourcesItems" :key="s.id" :label="s.name || s.id" :value="s.id" />
+                      </el-select>
+                      <el-select v-model="emergencyExecute.det_task_id" size="small" filterable placeholder="检测任务">
+                        <el-option label="6类交通异常检测(内置)" value="builtin9" />
+                        <el-option v-for="t in detTasks.filter(t => t.id !== 'builtin9')" :key="t.id" :label="t.name" :value="t.id" />
+                      </el-select>
+                      <el-input v-if="!emergencyExecute.source_id" v-model="emergencyExecute.uri" size="small" placeholder="或输入摄像头/在线视频 URL" />
+                      <el-input v-model="emergencyExecute.extra" type="textarea" :rows="2" placeholder="现场补充：天气、车道、人员伤亡、拥堵长度等" />
+                      <div class="toolbar compact">
+                        <el-button type="danger" :loading="!!(emergencyRun && emergencyRun.task && isActive(emergencyRun.task.status))" :disabled="emergencyPlanLoading" @click="executeEmergencyFlow">连接检测 + 应急指挥</el-button>
+                        <el-button v-if="emergencyRun && emergencyRun.task && (isActive(emergencyRun.task.status) || emergencyPlanLoading)" size="small" @click="cancelEmergencyRun">取消</el-button>
+                      </div>
+                    </div>
+                    <div v-if="emergencyRun" class="em-steps">
+                      <div v-for="(st, i) in emRunSteps" :key="st.name" class="em-step" :class="'is-' + st.state">
+                        <span class="em-step-dot">{{ st.state === 'done' ? '✓' : (st.state === 'error' ? '!' : i + 1) }}</span>
+                        <div><b>{{ st.name }}</b><em>{{ st.detail }}</em></div>
+                      </div>
+                      <div v-if="emergencyRun.task && emergencyRun.task.last_vlm_output && !(emergencyRun.events || []).length" class="em-step-live">
+                        <span class="vlm-led vlm-called"></span>模型最新判断：{{ vlmSummary(emergencyRun.task.last_vlm_output) }}
+                      </div>
+                    </div>
+                  </section>
+
+                  <section class="em-card">
+                    <div class="em-head"><b>按告警生成</b><span>填告警或事件 ID；留空则取最近的活跃告警</span></div>
+                    <div class="em-form">
+                      <div class="em-two">
+                        <el-input v-model="emergencyForm.alert_id" size="small" placeholder="告警ID" />
+                        <el-input v-model="emergencyForm.event_id" size="small" placeholder="事件ID" />
+                      </div>
+                      <el-input v-model="emergencyForm.extra" type="textarea" :rows="2" placeholder="补充现场信息，会一并交给模型研判" />
+                      <div class="toolbar compact">
+                        <el-button v-if="!emergencyPlanLoading" type="primary" @click="generateEmergencyPlan()">生成指挥方案</el-button>
+                        <el-button v-else type="warning" plain @click="cancelEmergencyPlan">停止生成</el-button>
+                        <el-button size="small" @click="copyEmergencyPlan" :disabled="!emergencyPlan || emergencyPlanLoading">复制方案</el-button>
+                        <el-button size="small" @click="pushEmergency" :disabled="!emergencyForm.alert_id">推送外部系统</el-button>
+                      </div>
+                    </div>
+                    <div class="event-desc">外部接口：{{ emergency.configured ? emergency.api_url : '未配置 EMERGENCY_API_URL，本地方案生成可用' }}</div>
+                  </section>
+                </div>
+
+                <section v-if="emergencyPlanLoading && !(emergencyPlan && emergencyPlan.plan_markdown)" class="em-generating" role="status" aria-live="polite" aria-label="正在生成应急指挥方案">
+                  <div class="em-radar" aria-hidden="true">
+                    <span class="em-radar-sweep"></span>
+                    <span class="em-radar-ring em-radar-ring-1"></span>
+                    <span class="em-radar-ring em-radar-ring-2"></span>
+                    <span class="em-radar-ring em-radar-ring-3"></span>
+                    <span class="em-radar-dot em-radar-dot-1"></span>
+                    <span class="em-radar-dot em-radar-dot-2"></span>
+                    <span class="em-radar-dot em-radar-dot-3"></span>
+                  </div>
+                  <div class="em-generating-copy">
+                    <span class="em-generating-kicker">EMERGENCY COMMAND ENGINE</span>
+                    <h2>指挥中枢正在研判</h2>
+                    <p v-if="emergencyPlan && emergencyPlan.incident">已锁定 {{ emergencyPlan.incident.title }}（{{ emergencyPlan.incident.source_name }}），模型正在读取告警上下文… {{ ((emNow - emStream.startedAt) / 1000).toFixed(0) }} 秒</p>
+                    <p v-else>正在汇聚告警与现场证据…</p>
+                    <div class="em-data-stream" aria-hidden="true"><i></i><i></i><i></i></div>
+                  </div>
+                </section>
+
+                <section class="em-plan" v-else-if="emergencyPlan">
+                  <div class="em-plan-bar">
+                    <div>
+                      <b>{{ emergencyPlan.incident.title }}</b>
+                      <span>{{ emergencyPlan.incident.source_name }} · {{ emergencyPlan.incident.severity }} · {{ emergencyPlan.reference.scene }}</span>
+                    </div>
+                    <el-tag v-if="emergencyPlanLoading" size="small" type="danger" effect="dark" class="em-streaming-tag">实时生成中</el-tag>
+                    <el-tag v-else size="small" :type="emergencyPlan.fallback_used ? 'warning' : 'success'">{{ emergencyPlan.fallback_used ? '兜底模板' : ('模型生成 · ' + (emergencyPlan.model || '')) }}</el-tag>
+                  </div>
+                  <div class="em-evidence">
+                    <img v-if="emergencyPlan.incident.snapshot_path" :src="'/snapshots/' + emergencyPlan.incident.snapshot_path" @error="$event.target.style.display='none'" />
+                    <div>
+                      <div class="em-evidence-title">现场证据</div>
+                      <p>{{ emergencyPlan.incident.message }}</p>
+                      <div class="em-evidence-meta">
+                        <span v-if="emergencyPlan.incident.created_at">发生于 {{ String(emergencyPlan.incident.created_at).replace('T', ' ').slice(0, 19) }}</span>
+                        <span v-if="emergencyPlan.incident.timestamp_sec != null">视频 {{ fmtTs(emergencyPlan.incident.timestamp_sec) }}</span>
+                        <span v-if="emergencyPlan.incident.alert_id">告警 #{{ emergencyPlan.incident.alert_id }}</span>
+                        <span v-if="emergencyPlan.incident.event_id">事件 #{{ emergencyPlan.incident.event_id }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="em-kpis">
+                    <div v-for="c in emergencyPlanCards" :key="c.label" class="em-kpi" :class="c.cls">
+                      <span>{{ c.label }}</span>
+                      <b>{{ c.value }}</b>
+                    </div>
+                  </div>
+                  <div class="em-progress">
+                    <span v-for="(sec, i) in emSectionProgress" :key="sec.name" class="em-progress-chip" :class="'is-' + sec.state">{{ i + 1 }}. {{ sec.name }}</span>
+                  </div>
+                  <div class="em-section-grid">
+                    <article v-for="(sec, i) in emergencySections" :key="sec.title" class="em-section" :class="{ 'is-writing': emergencyPlanLoading && i === emergencySections.length - 1 }">
+                      <b>{{ sec.title }}</b>
+                      <p>{{ sec.body }}<span v-if="emergencyPlanLoading && i === emergencySections.length - 1" class="em-cursor"></span></p>
+                    </article>
+                  </div>
+                </section>
+              </div>
+            </div>
+            <iframe v-if="emergency.ui_url" :src="emergency.ui_url" class="em-iframe"></iframe>
+          </div>
+
+          <!-- ===== 用户管理 ===== -->
+          <div v-if="view==='users'" class="panel">
+            <div class="toolbar"><div class="side-title" style="margin:0">用户管理</div><el-button type="primary" size="small" @click="openUserDlg">+ 新建用户</el-button><el-button size="small" @click="loadUsers">刷新</el-button></div>
+            <el-table :data="usersItems" stripe size="small">
+              <el-table-column prop="username" label="用户名" />
+              <el-table-column prop="role" label="角色" width="110" />
+              <el-table-column label="状态" width="90"><template #default="s"><el-tag size="small" :type="s.row.enabled?'success':'info'">{{ s.row.enabled?'启用':'禁用' }}</el-tag></template></el-table-column>
+              <el-table-column prop="updated_at" label="更新时间" />
+              <el-table-column label="操作" width="90"><template #default="s"><el-button size="small" link type="danger" @click="delUser(s.row.id)">删除</el-button></template></el-table-column>
+            </el-table>
+          </div>
+
+          <!-- ===== 审计 ===== -->
+          <div v-if="view==='audit'" class="panel">
+            <el-table :data="auditItems" stripe size="small" style="width:100%">
+              <el-table-column prop="ts" label="时间" width="160" />
+              <el-table-column prop="actor" label="操作者" width="90" />
+              <el-table-column prop="action" label="操作" width="160" />
+              <el-table-column label="对象" width="150"><template #default="s">{{ s.row.target_type }} {{ s.row.target_id }}</template></el-table-column>
+              <el-table-column label="详情"><template #default="s">{{ s.row.detail_json }}</template></el-table-column>
+              <el-table-column prop="ip" label="IP" width="110" />
+            </el-table>
+          </div>
+
+          <!-- ===== 存储 ===== -->
+          <div v-if="view==='storage'" class="panel">
+            <div v-if="storage" class="storage-grid">
+              <div class="stat-card"><div class="stat-num">{{ storage.used_gb }}GB</div><div class="stat-lbl">已用 / 共 {{ storage.total_gb }}GB</div></div>
+              <div class="stat-card"><div class="stat-num">{{ storage.free_gb }}GB</div><div class="stat-lbl">剩余 ({{ storage.free_pct }}%)</div></div>
+              <div class="stat-card"><div class="stat-num">{{ storage.dirs.uploads_mb }}MB</div><div class="stat-lbl">上传视频</div></div>
+              <div class="stat-card"><div class="stat-num">{{ storage.dirs.snapshots_mb }}MB</div><div class="stat-lbl">关键帧截图</div></div>
+              <div class="stat-card"><div class="stat-num">{{ storage.dirs.samples_mb }}MB</div><div class="stat-lbl">样本库</div></div>
+              <div class="stat-card"><div class="stat-num">{{ storage.retention_days }}</div><div class="stat-lbl">保留天数 (0=永不)</div></div>
+            </div>
+          </div>
+        </main>
+          </div>
+        </div>
+      </div>
+
+      <!-- 通知抽屉 -->
+      <el-drawer v-model="notifDrawer" title="通知中心" size="420px" direction="rtl" @open="loadNotif">
+        <div style="margin-bottom:10px"><el-button size="small" @click="readAllNotif">全部已读</el-button></div>
+        <div v-for="n in notifications" :key="n.id" class="notif-item" :class="{unread:!n.read_at}">
+          <div class="notif-head"><el-tag size="small" :type="lvlColor(n.level)">{{ n.level }}</el-tag><span class="muted">{{ n.created_at }}</span></div>
+          <div class="notif-title">{{ n.title }}</div><div class="notif-msg">{{ n.message }}</div>
+        </div>
+        <div v-if="!notifications.length" class="empty-hint center">暂无通知</div>
+      </el-drawer>
+
+      <!-- 交通机器人浮窗 -->
+      <div v-if="authed && view !== 'safety'" class="bot-fab" :class="{open: botOpen}">
+        <div v-if="!botOpen" class="bot-launcher" @click="botOpen = true">
+          <div class="bot-avatar"><span>交</span></div>
+          <div class="bot-launcher-hint"><b>交通机器人</b><em><i class="ai-dot"></i>问我实时检测</em></div>
+        </div>
+        <div v-else class="bot-panel">
+          <div class="bot-header">
+            <div class="bot-avatar sm"><span>交</span></div>
+            <div class="bot-title"><b>交通机器人</b><em><i class="ai-dot"></i>交通视觉智能体驱动</em></div>
+            <button class="bot-x" @click="botOpen=false">−</button>
+          </div>
+          <div class="bot-messages">
+            <div class="bot-msg bot-bot">👋 我是交通机器人，了解本系统实时检测、告警、数据源情况，直接问我就行。</div>
+            <template v-for="(m,i) in botMessages" :key="i">
+              <div class="bot-msg" :class="m.role==='user'?'bot-user':'bot-bot'">{{ m.text }}</div>
+            </template>
+            <div v-if="botLoading" class="bot-msg bot-bot bot-typing">机器人思考中<span class="dots">…</span></div>
+          </div>
+          <div class="bot-quick">
+            <button @click="askBot('当前有哪些活跃告警？')">活跃告警</button>
+            <button @click="askBot('数据源在线情况？')">数据源</button>
+            <button @click="askBot('今天检测到多少事件？')">今日事件</button>
+          </div>
+          <div class="bot-input">
+            <input v-model="botInput" placeholder="问我实时检测情况…" @keyup.enter="sendBot" />
+            <button @click="sendBot">发送</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 复核详情对话框 -->
+      <el-dialog v-model="reviewDlg" :title="'事件复核 #'+(reviewEv&&reviewEv.id||'')" width="720px">
+        <div v-if="reviewEv" class="review-dlg">
+          <img v-if="reviewEv.snapshot_path" :src="snapshotUrl(reviewEv.snapshot_path)" class="dlg-img" />
+          <div class="dlg-meta">
+            <el-tag :type="evtColor(reviewEv.event_type)" effect="dark">{{ reviewEv.event_type }}</el-tag>
+            <el-tag v-if="reviewEv.severity" :type="lvlColor(reviewEv.severity)">{{ reviewEv.severity }} {{ lvlLabel(reviewEv.severity) }}</el-tag>
+            <el-tag :type="revColor(reviewEv.review_status)">{{ revLabel(reviewEv.review_status) }}</el-tag>
+            <span class="muted">{{ fmtTs(reviewEv.timestamp_sec) }} · {{ reviewEv.confidence }} 置信</span>
+            <div class="event-desc">{{ reviewEv.description }}</div>
+            <el-input v-model="reviewComment" type="textarea" :rows="2" placeholder="复核备注（可选）" style="margin-top:10px" />
+          </div>
+        </div>
+        <template #footer>
+          <el-button @click="reviewDlg=false">关闭</el-button>
+          <el-button type="danger" @click="doReview('rejected')">驳回（负样本）</el-button>
+          <el-button type="warning" @click="doReview('escalated')">升级上报</el-button>
+          <el-button type="success" @click="doReview('confirmed')">确认（正样本）</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 新增数据源对话框 -->
+      <el-dialog v-model="srcDlg" :title="srcEditing ? '编辑视频源定位' : '新增摄像头/在线视频源'" width="560px">
+        <el-form label-width="86px" size="small">
+          <el-form-item label="名称"><el-input v-model="srcForm.name" placeholder="如 路口A摄像头" /></el-form-item>
+          <el-form-item label="类型">
+            <el-select v-model="srcForm.kind" style="width:180px">
+              <el-option v-for="k in sourceKindOptions" :key="k.value" :label="k.label" :value="k.value" />
+            </el-select>
+            <el-button size="small" link @click="srcForm.uri=cameraSampleUrl;srcForm.kind='http';srcForm.name=srcForm.name||'样例在线视频流'">填入样例流</el-button>
+          </el-form-item>
+          <el-form-item label="URL"><el-input v-model="srcForm.uri" placeholder="rtsp://... 或 http://...live.mp4" /></el-form-item>
+          <el-form-item label="位置描述"><el-input v-model="srcForm.address" placeholder="如 郑州某路口/高速入口" /></el-form-item>
+          <div class="em-two">
+            <el-form-item label="经度"><el-input v-model.number="srcForm.lng" placeholder="113.625" /></el-form-item>
+            <el-form-item label="纬度"><el-input v-model.number="srcForm.lat" placeholder="34.747" /></el-form-item>
+          </div>
+        </el-form>
+        <template #footer>
+          <el-button @click="srcDlg=false">取消</el-button>
+          <el-button type="primary" @click="createSource">{{ srcEditing ? '保存' : '保存并测试' }}</el-button>
+          <el-button v-if="!srcEditing" type="danger" plain @click="createSourceAndRun">保存并开始理解</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 数据源实时预览 -->
+      <el-dialog v-model="previewDlg" :title="'实时预览 · '+(previewSrc&&previewSrc.name||'')" width="720px" @closed="previewSrc=null">
+        <iframe v-if="previewSrc && nativeVideoUrl(previewSrc)" :src="nativeVideoUrl(previewSrc)" class="stream-preview native-video-frame" allow="autoplay; fullscreen" loading="eager"></iframe>
+        <img v-else-if="previewSrc" :src="'/api/sources/'+previewSrc.id+'/stream'" class="stream-preview" />
+        <div v-if="previewSrc && nativeVideoUrl(previewSrc)" class="muted" style="margin-top:8px">当前使用浏览器原生播放器直连视频源。</div>
+        <div class="muted" style="margin-top:8px">若长时间黑屏：该源可能离线、编码不支持或后端无法访问该网络流，请先执行「测试」。</div>
+      </el-dialog>
+
+      <!-- 新建零样本任务对话框 -->
+      <el-dialog v-model="taskDlg" title="新建零样本任务" width="620px">
+        <el-form label-width="100px" size="small">
+          <el-form-item label="任务名称"><el-input v-model="taskForm.name" placeholder="例如：隧道明火检测 / 逆行车辆检测" /></el-form-item>
+          <el-form-item label="任务状态">
+            <el-select v-model="taskForm.status" style="width:160px">
+              <el-option label="启用" value="enabled" /><el-option label="停用" value="disabled" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <template #label>对象类型 <a class="link-tag" @click="taskForm.target_objects = ['烟火','明火','叉车']">目标</a></template>
+            <el-select v-model="taskForm.target_objects" multiple filterable allow-create default-first-option style="width:100%" placeholder="例如：叉车（回车生成标签）">
+              <el-option v-for="o in objectPresets" :key="o" :label="o" :value="o" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="检测指令">
+            <el-input v-model="taskForm.prompt" type="textarea" :rows="4" placeholder="用自然语言描述检测规则，如：请重点关注是否有明火、烟雾、逆行车辆或非机动车进入机动车道。" />
+          </el-form-item>
+          <el-form-item label="规则设置">
+            <div class="rule-row">
+              <div><span class="rule-t">是否开启二次复核</span><div class="muted">关闭，直接按识别结果入库；开启后进入复审任务队列由人工确认</div></div>
+              <el-switch v-model="taskForm.require_review" />
+            </div>
+          </el-form-item>
+          <el-form-item label="抽样间隔"><el-input v-model.number="taskForm.interval_sec" placeholder="秒，留空=默认2s" style="width:160px" /></el-form-item>
+          <el-form-item label="目标组">
+            <el-select v-model="taskForm.gallery_ids" multiple style="width:100%" placeholder="关联底库（可选）：命中后自动升级告警">
+              <el-option v-for="g in galleries" :key="g.id" :label="g.name" :value="g.id" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <template #footer><el-button @click="taskDlg=false">取消</el-button><el-button type="primary" @click="createDetTask">创建</el-button></template>
+      </el-dialog>
+
+      <!-- 运行任务对话框（选数据源或直接填 URL）-->
+      <el-dialog v-model="runDlg" title="运行视频理解任务" width="620px">
+        <el-form label-width="92px" size="small">
+          <el-form-item label="已有源">
+            <el-select v-model="runForm.source_id" clearable filterable style="width:100%" placeholder="选择已有数据源，或下方直接填 URL">
+              <el-option v-for="s in sourcesItems" :key="s.id" :label="s.name+' ('+s.kind+')'" :value="s.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="直接 URL">
+            <el-input v-model="runForm.uri" :disabled="!!runForm.source_id" placeholder="rtsp://... 或 http://...live.mp4" />
+          </el-form-item>
+          <div class="em-two">
+            <el-form-item label="名称"><el-input v-model="runForm.name" :disabled="!!runForm.source_id" placeholder="在线视频源" /></el-form-item>
+            <el-form-item label="类型">
+              <el-select v-model="runForm.kind" :disabled="!!runForm.source_id" style="width:100%">
+                <el-option v-for="k in sourceKindOptions" :key="k.value" :label="k.label" :value="k.value" />
+              </el-select>
+            </el-form-item>
+          </div>
+          <el-form-item label="样例"><el-button size="small" link :disabled="!!runForm.source_id" @click="runForm.uri=cameraSampleUrl;runForm.kind='http';runForm.name=runForm.name||'样例在线视频流'">填入样例数据流</el-button></el-form-item>
+          <div class="em-two">
+            <el-form-item label="经度"><el-input v-model.number="runForm.lng" :disabled="!!runForm.source_id" placeholder="113.625" /></el-form-item>
+            <el-form-item label="纬度"><el-input v-model.number="runForm.lat" :disabled="!!runForm.source_id" placeholder="34.747" /></el-form-item>
+          </div>
+          <el-form-item label="位置描述"><el-input v-model="runForm.address" :disabled="!!runForm.source_id" placeholder="用于首页热力图和应急方案定位" /></el-form-item>
+        </el-form>
+        <template #footer><el-button @click="runDlg=false">取消</el-button><el-button type="primary" :disabled="!runForm.source_id && !runForm.uri" @click="createRun">开始运行</el-button></template>
+      </el-dialog>
+
+      <!-- 新建底库对话框 -->
+      <el-dialog v-model="galleryDlg" title="新建底库" width="420px">
+        <el-input v-model="galleryForm.name" placeholder="底库名称，如 黑名单车辆" />
+        <el-radio-group v-model="galleryForm.mode" style="margin-top:12px">
+          <el-radio-button label="watch">关注/黑名单</el-radio-button>
+          <el-radio-button label="allow">白名单</el-radio-button>
+        </el-radio-group>
+        <template #footer><el-button @click="galleryDlg=false">取消</el-button><el-button type="primary" @click="createGallery">创建</el-button></template>
+      </el-dialog>
+
+      <!-- 新建误报规则 -->
+      <el-dialog v-model="filterDlg" title="新建误报规则" width="560px">
+        <el-form label-width="90px" size="small">
+          <el-form-item label="名称"><el-input v-model="filterForm.name" placeholder="如 低置信过滤" /></el-form-item>
+          <el-form-item label="类型">
+            <el-select v-model="filterForm.rule_type" style="width:180px">
+              <el-option label="置信度门槛" value="confidence" />
+              <el-option label="静音类型" value="mute_type" />
+              <el-option label="关键词过滤" value="keyword" />
+              <el-option label="时间窗口" value="time_window" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="作用域">
+            <el-radio-group v-model="filterForm.scope"><el-radio-button label="global">全局</el-radio-button><el-radio-button label="task">任务</el-radio-button><el-radio-button label="source">数据源</el-radio-button></el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="filterForm.scope==='task'" label="任务"><el-select v-model="filterForm.det_task_id" style="width:100%"><el-option v-for="t in detTasks" :key="t.id" :label="t.name" :value="t.id" /></el-select></el-form-item>
+          <el-form-item v-if="filterForm.scope==='source'" label="数据源"><el-select v-model="filterForm.source_id" style="width:100%"><el-option v-for="s in sourcesItems" :key="s.id" :label="s.name" :value="s.id" /></el-select></el-form-item>
+          <el-form-item label="参数JSON"><el-input v-model="filterForm.params_text" type="textarea" :rows="4" /></el-form-item>
+          <el-form-item label="启用"><el-switch v-model="filterForm.enabled" /></el-form-item>
+        </el-form>
+        <template #footer><el-button @click="filterDlg=false">取消</el-button><el-button type="primary" @click="createFilterRule">创建</el-button></template>
+      </el-dialog>
+
+      <!-- 新建用户 -->
+      <el-dialog v-model="userDlg" title="新建用户" width="420px">
+        <el-form label-width="80px" size="small">
+          <el-form-item label="用户名"><el-input v-model="userForm.username" /></el-form-item>
+          <el-form-item label="密码"><el-input v-model="userForm.password" type="password" show-password /></el-form-item>
+          <el-form-item label="角色"><el-select v-model="userForm.role" style="width:160px"><el-option label="管理员" value="admin" /><el-option label="操作员" value="operator" /><el-option label="只读" value="viewer" /></el-select></el-form-item>
+          <el-form-item label="启用"><el-switch v-model="userForm.enabled" /></el-form-item>
+        </el-form>
+        <template #footer><el-button @click="userDlg=false">取消</el-button><el-button type="primary" @click="createUser">创建</el-button></template>
+      </el-dialog>
+    </div>
+  </script>
+
+  <script src="/static/vendor/vue.global.js"></script>
+  <script src="/static/vendor/element-plus.js"></script>
+  <script src="/static/stream.js"></script>
+  <script src="/static/app.js?v=20261029-profile3"></script>
+</body>
+</html>

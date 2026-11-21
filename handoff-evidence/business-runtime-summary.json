@@ -1,0 +1,108 @@
+{
+  "status": "passed",
+  "source": "/groups/g900403/home/share/qjw/project/data/experiments/ui-mobile-controls-i6l47bEk/runtime-check.json",
+  "scope": "Original Jetson system foundation; not streaming feature or Jetson hardware acceptance",
+  "checks": [
+    {
+      "name": "Anonymous task API is denied",
+      "passed": true
+    },
+    {
+      "name": "New isolated administrator can log in",
+      "passed": true
+    },
+    {
+      "name": "Health checks do not load or generate with the local model",
+      "passed": true
+    },
+    {
+      "name": "Anonymous uploads media is denied",
+      "passed": true
+    },
+    {
+      "name": "Authenticated uploads media remains available",
+      "passed": true
+    },
+    {
+      "name": "Anonymous snapshots media is denied",
+      "passed": true
+    },
+    {
+      "name": "Authenticated snapshots media remains available",
+      "passed": true
+    },
+    {
+      "name": "Anonymous gallery media is denied",
+      "passed": true
+    },
+    {
+      "name": "Authenticated gallery media remains available",
+      "passed": true
+    },
+    {
+      "name": "Anonymous samples-img media is denied",
+      "passed": true
+    },
+    {
+      "name": "Authenticated samples-img media remains available",
+      "passed": true
+    },
+    {
+      "name": "Cross-origin source mutation is denied",
+      "passed": true
+    },
+    {
+      "name": "Local unreachable camera can be registered",
+      "passed": true
+    },
+    {
+      "name": "First camera task accepted",
+      "passed": true
+    },
+    {
+      "name": "One bounded waiting task accepted",
+      "passed": true
+    },
+    {
+      "name": "Over-capacity submission returns 429",
+      "passed": true
+    },
+    {
+      "name": "Active task cannot be deleted",
+      "passed": true
+    },
+    {
+      "name": "Unreachable task cancellation accepted",
+      "passed": true
+    },
+    {
+      "name": "Unreachable task cancellation accepted",
+      "passed": true
+    },
+    {
+      "name": "Cancelled unreachable camera releases its worker promptly",
+      "passed": true
+    },
+    {
+      "name": "Cancelled queued task is removable",
+      "passed": true
+    },
+    {
+      "name": "Local path probe accepted for normal file validation",
+      "passed": true
+    },
+    {
+      "name": "Deleting a task preserves non-owned local input",
+      "passed": true
+    },
+    {
+      "name": "Logout invalidates access to previously viewed media",
+      "passed": true
+    },
+    {
+      "name": "Real browser login and stale-selection probes",
+      "passed": true
+    }
+  ],
+  "note": "Historical A800 development checks; not Orin acceptance and not all latest changes."
+}

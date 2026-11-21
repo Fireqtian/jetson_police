@@ -1,0 +1,68 @@
+{
+  "status": "passed",
+  "source": "/groups/g900403/home/share/qjw/project/data/experiments/ui-mobile-controls-i6l47bEk/browser-check.json",
+  "scope": "Foundation UI and task response race; not knife detection acceptance",
+  "checks": [
+    {
+      "name": "Real login form opens existing dashboard",
+      "passed": true
+    },
+    {
+      "name": "Dashboard reports actual daily counts and severity counts",
+      "passed": true
+    },
+    {
+      "name": "Empty dashboard does not display decorative fake event bars",
+      "passed": true
+    },
+    {
+      "name": "Browser upload produced an actual completed job with inference disabled",
+      "passed": true
+    },
+    {
+      "name": "Original video actually advances and pauses",
+      "passed": true
+    },
+    {
+      "name": "Delayed old task response cannot replace newly selected task",
+      "passed": true
+    },
+    {
+      "name": "Logout does not allow an old request to restore task state or polling",
+      "passed": true
+    },
+    {
+      "name": "A new login remains usable after aborting old task requests",
+      "passed": true
+    },
+    {
+      "name": "Resizing to mobile does not cover current content with navigation",
+      "passed": true
+    },
+    {
+      "name": "Mobile viewport has no horizontal overflow and usable full-width content",
+      "passed": true
+    },
+    {
+      "name": "Mobile navigation opens as a drawer",
+      "passed": true
+    },
+    {
+      "name": "Mobile source navigation leaves content visible",
+      "passed": true
+    },
+    {
+      "name": "Assistant overlay does not obscure stream start and stop controls",
+      "passed": true
+    },
+    {
+      "name": "Mobile frame-stream controls are visible without drawer obstruction",
+      "passed": true
+    },
+    {
+      "name": "No uncaught browser exceptions",
+      "passed": true
+    }
+  ],
+  "note": "Historical A800 development checks; not Orin acceptance and not all latest changes."
+}

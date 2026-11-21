@@ -1,0 +1,105 @@
+{
+  "status": "completed",
+  "source": "/groups/g900403/home/share/qjw/project/data/experiments/20261015/knife-demo-8s.mp4",
+  "scenarios": [
+    "knife"
+  ],
+  "delivery": "causal_frame_stream",
+  "description_enabled": false,
+  "models": {
+    "knife": {
+      "path": "/groups/g900403/home/share/qjw/project/traffic-vlm-jetson/models/knife-yolov8n-u8/model.onnx",
+      "sha256": "bf5fff7602a485e3dc0dcd91b95aba3bfa6137f99637e45ae4e9f9571289969f",
+      "backend": "onnxruntime-cuda:0",
+      "providers": [
+        "CUDAExecutionProvider",
+        "CPUExecutionProvider"
+      ],
+      "metadata": {
+        "input_format": "RGB_NCHW_UINT8",
+        "end2end": "False",
+        "description": "Ultralytics model model trained on /tmp/traffic-knife-data-wxqfsuOd/dataset.yaml",
+        "docs": "https://docs.ultralytics.com",
+        "version": "8.4.46",
+        "batch": "8",
+        "license": "AGPL-3.0 License (https://ultralytics.com/license)",
+        "stride": "32",
+        "task": "detect",
+        "date": "2026-10-18T15:48:08.345697",
+        "imgsz": "[640, 640]",
+        "names": "{0: 'knife'}",
+        "args": "{'batch': 8, 'half': True, 'dynamic': True, 'simplify': False, 'opset': 17, 'nms': False}",
+        "author": "Ultralytics",
+        "channels": "3"
+      },
+      "provenance": {
+        "path": "knife-yolov8n-u8/model.onnx",
+        "kind": "trained_knife",
+        "sha256": "bf5fff7602a485e3dc0dcd91b95aba3bfa6137f99637e45ae4e9f9571289969f",
+        "expected_sha256": "bf5fff7602a485e3dc0dcd91b95aba3bfa6137f99637e45ae4e9f9571289969f",
+        "classes": {
+          "0": "knife"
+        },
+        "precision": "float16",
+        "input_dtype": "uint8",
+        "max_batch": 8,
+        "image_size": 640,
+        "input": {
+          "name": "frames",
+          "dtype": 2,
+          "shape": [
+            "batch",
+            3,
+            "height",
+            "width"
+          ]
+        },
+        "output": {
+          "name": "output0",
+          "dtype": 10,
+          "shape": [
+            "batch",
+            "Concatoutput0_dim_1",
+            "anchors"
+          ]
+        },
+        "training_run": "/groups/g900403/home/share/qjw/project/data/experiments/knife-training-WPrwgZnY/train-yolov8n-Ye9Fv9ow",
+        "training_checkpoint_sha256": "72662705f6f80e622c3dbf072402f069299517abf4f85d36cca67f9f781311f9",
+        "training_data_yaml_sha256": "97f2b4018d22854ed249441f6fb274eeed8e2ebd62b59b65d75674d3bcb677fc",
+        "validation_metrics": {
+          "metrics/precision(B)": 0.9660539230291464,
+          "metrics/recall(B)": 0.7949375971196756,
+          "metrics/mAP50(B)": 0.9255826353800503,
+          "metrics/mAP50-95(B)": 0.5600703658857435
+        },
+        "source": "Local source-group fine-tuning of official Ultralytics YOLOv8n",
+        "license": "AGPL-3.0 model/code; training data provenance retained separately",
+        "runtime_validation": "pending real video execution; dataset metrics are not field accuracy"
+      },
+      "input_shape": [
+        "batch",
+        3,
+        "height",
+        "width"
+      ],
+      "output_shape": [
+        "batch",
+        "Concatoutput0_dim_1",
+        "anchors"
+      ],
+      "precision": "float16",
+      "input_dtype": "uint8",
+      "batch_capacity": 8
+    }
+  },
+  "warmup_seconds": 1.449892558157444,
+  "model_load_seconds": 2.0641227499581873,
+  "frames": 60,
+  "red_frames": 43,
+  "processing_seconds": 5.126532620051876,
+  "processed_fps": 11.703817072248114,
+  "p50_ms": 42.965487111359835,
+  "p95_ms": 57.34350997954607,
+  "descriptions_finished": 0,
+  "model_health": null
+}

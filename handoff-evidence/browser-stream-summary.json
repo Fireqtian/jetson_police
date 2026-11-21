@@ -1,0 +1,44 @@
+{
+  "status": "passed",
+  "source": "/groups/g900403/home/share/qjw/project/data/experiments/stream-browser-stable-mM5QHgSr/browser-check.json",
+  "scope": "Real browser causal frame transport, red-triggered local description, normal no-call path; not broad recognition or Jetson speed acceptance",
+  "checks": [
+    {
+      "name": "Original Jetson workbench exposes the integrated streaming view",
+      "passed": true
+    },
+    {
+      "name": "No model generation before any red frame",
+      "passed": true
+    },
+    {
+      "name": "Video enters through per-frame WebSocket packets, never whole-file upload",
+      "passed": true
+    },
+    {
+      "name": "Every displayed box uses the requested red event color",
+      "passed": true
+    },
+    {
+      "name": "VLM begins only after a published red event and matching browser paint acknowledgment",
+      "passed": true
+    },
+    {
+      "name": "Stream evidence and descriptions persist in original task system",
+      "passed": true
+    },
+    {
+      "name": "Normal umbrella footage has no event box or VLM request",
+      "passed": true
+    },
+    {
+      "name": "Stream view fits a narrow viewport",
+      "passed": true
+    },
+    {
+      "name": "No uncaught browser exceptions",
+      "passed": true
+    }
+  ],
+  "note": "Historical A800 development checks; not Orin acceptance and not all latest changes."
+}

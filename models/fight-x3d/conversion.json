@@ -1,0 +1,31 @@
+{
+  "source_sha256": "e833f69d110f167cad4a6c38d385564bdb2f6de63d246e45cb03ff9aa17f0349",
+  "torch": "2.8.0+cu128",
+  "loaded_with_weights_only": true,
+  "reviewed_numpy_data_globals": [
+    "numpy._core.multiarray.scalar",
+    "numpy.dtype"
+  ],
+  "checkpoint_keys": [
+    "model",
+    "chosen_config",
+    "training_history",
+    "best_epoch",
+    "epochs_run",
+    "final_metrics",
+    "strategy",
+    "hyper_params"
+  ],
+  "tensor_count": 563,
+  "classifier_shapes": {
+    "backbone.blocks.5.proj.1.weight": [
+      2,
+      2048
+    ],
+    "backbone.blocks.5.proj.1.bias": [
+      2
+    ]
+  },
+  "inference_run": false,
+  "converted_sha256": "20bd520400449726d25da42b7b65a16c6ebcfb56433a54aaaaa404a46422be33"
+}

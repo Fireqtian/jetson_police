@@ -1,0 +1,44 @@
+{
+  "path": "knife-yolov8n-u8/model.onnx",
+  "kind": "trained_knife",
+  "sha256": "bf5fff7602a485e3dc0dcd91b95aba3bfa6137f99637e45ae4e9f9571289969f",
+  "expected_sha256": "bf5fff7602a485e3dc0dcd91b95aba3bfa6137f99637e45ae4e9f9571289969f",
+  "classes": {
+    "0": "knife"
+  },
+  "precision": "float16",
+  "input_dtype": "uint8",
+  "max_batch": 8,
+  "image_size": 640,
+  "input": {
+    "name": "frames",
+    "dtype": 2,
+    "shape": [
+      "batch",
+      3,
+      "height",
+      "width"
+    ]
+  },
+  "output": {
+    "name": "output0",
+    "dtype": 10,
+    "shape": [
+      "batch",
+      "Concatoutput0_dim_1",
+      "anchors"
+    ]
+  },
+  "training_run": "/groups/g900403/home/share/qjw/project/data/experiments/knife-training-WPrwgZnY/train-yolov8n-Ye9Fv9ow",
+  "training_checkpoint_sha256": "72662705f6f80e622c3dbf072402f069299517abf4f85d36cca67f9f781311f9",
+  "training_data_yaml_sha256": "97f2b4018d22854ed249441f6fb274eeed8e2ebd62b59b65d75674d3bcb677fc",
+  "validation_metrics": {
+    "metrics/precision(B)": 0.9660539230291464,
+    "metrics/recall(B)": 0.7949375971196756,
+    "metrics/mAP50(B)": 0.9255826353800503,
+    "metrics/mAP50-95(B)": 0.5600703658857435
+  },
+  "source": "Local source-group fine-tuning of official Ultralytics YOLOv8n",
+  "license": "AGPL-3.0 model/code; training data provenance retained separately",
+  "runtime_validation": "pending real video execution; dataset metrics are not field accuracy"
+}

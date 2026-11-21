@@ -1,0 +1,17 @@
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local credentials and environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local virtual environments and editor files
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store
