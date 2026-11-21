@@ -1,0 +1,192 @@
+"""Run neural trackers in isolated processes and preserve their native identities."""
+from dataclasses import dataclass
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+import cv2
+import numpy as np
+
+from identity_backends import advanced_root, MODEL_NAMES, native_available
+from identity_pipeline import check_cancel, finalize
+
+
+@dataclass
+class NativeSegment:
+    key: int
+    shot: int
+    points: list
+    split_reason: str = 'native_tracker'
+
+    @property
+    def start(self):
+        return self.points[0]['time']
+
+    @property
+    def end(self):
+        return self.points[-1]['time']
+
+
+def import_native_tracks(path, directory, expected_frames, cancelled):
+    """Split visibility intervals, while keeping the same model ID across gaps.
+
+    No legacy overlap rejection, appearance splitting, short-track suppression,
+    or offline identity relinking is applied to these already-associated IDs.
+    """
+    identities = {}
+    segments = []
+    active = {}
+    people = []
+    mapping = {}
+    processed = shots = 0
+    with path.open(encoding='utf-8') as source, (directory / 'observations.jsonl').open('w', encoding='utf-8') as output:
+        for line in source:
+            check_cancel(cancelled)
+            row = json.loads(line)
+            if processed and row['frame'] <= previous_frame:
+                raise ValueError('模型输出帧顺序错误')
+            previous_frame = row['frame']
+            previous_frame = row['frame']
+            shot = int(row.get('shot', 1)); shots = max(shots, shot)
+            points = []; seen = set()
+            for raw in row['points']:
+                native = raw['person_id']
+                if native is None:
+                    raise ValueError('新模型返回了无编号观测')
+                key = (shot, native)
+                if key in seen:
+                    raise ValueError('同帧同一人物编号出现多次')
+                seen.add(key)
+                box = np.array(raw['box'], dtype=float)
+                score = float(raw['score'])
+                if (box.shape != (4,) or not np.isfinite(box).all() or not math.isfinite(score)
+                        or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)):
+                    raise ValueError('模型返回无效人体框或置信度')
+                if key not in identities:
+                    pid = f'P{len(people)+1:03d}'
+                    identities[key] = len(people)
+                    people.append({'id': pid, 'native_id': native, 'shot': shot,
+                                   'tracklets': [], 'all_points': [], 'analysis': {'status': 'not_requested'}})
+                person = people[identities[key]]
+                point = {'frame': row['frame'], 'time': round(row['time'], 6),
+                         'box': box.tolist(), 'score': score, 'native_id': native, 'shot': shot}
+                previous = active.get(key)
+                if previous is None or previous.points[-1]['frame'] != processed-1:
+                    previous = NativeSegment(len(segments)+1, shot, [])
+                    segments.append(previous); active[key] = previous
+                    mapping[previous.key] = person['id']; person['tracklets'].append(previous.key)
+                previous.points.append(point); person['all_points'].append(point)
+                points.append({**point, 'tracklet': previous.key})
+            output.write(json.dumps({'frame': row['frame'], 'time': round(row['time'], 6), 'points': points})+'\n')
+            processed += 1
+    if not processed or processed != expected_frames:
+        raise RuntimeError(f'模型输出帧数不完整：{processed}/{expected_frames}')
+    for person in people:
+        observations = person.pop('all_points')
+        person.update(start=observations[0]['time'], end=observations[-1]['time'],
+                      observations=len(observations), weak_track=len(observations)<3,
+                      intervals=[{'start': segments[k-1].start, 'end': segments[k-1].end, 'tracklet': k}
+                                 for k in person['tracklets']],
+                      evidence_points=[observations[i] for i in sorted(set(np.linspace(
+                          0, len(observations)-1, min(3, len(observations))).round().astype(int)))])
+    return segments, mapping, people, processed, shots
+
+
+def stop_process(process):
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+def run_tracker(model, source, directory, total_frames, update, cancelled, sample_fps):
+    root = advanced_root()
+    output = directory / 'native-output'
+    env = os.environ.copy()
+    env.update(PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='4',
+               HF_HUB_OFFLINE='1', WANDB_MODE='disabled')
+    for key, name in [('TORCH_HOME', 'torch'), ('HF_HOME', 'huggingface'), ('XDG_CACHE_HOME', 'xdg'),
+                      ('MPLCONFIGDIR', 'matplotlib'), ('YOLO_CONFIG_DIR', 'yolo-config')]:
+        cache = root / 'cache' / name; cache.mkdir(parents=True, exist_ok=True); env[key] = str(cache)
+    log_path = directory / 'tracking.log'
+    with log_path.open('wb') as log:
+        process = subprocess.Popen([sys.executable, '-u', str(root / (model+'_runner.py')), str(source),
+                                    '--output', str(output), '--tracks-only', '--reset-on-cut',
+                                    '--sample-fps', str(sample_fps)],
+                                   cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                   start_new_session=True)
+        try:
+            pending = ''
+            with log_path.open(encoding='utf-8', errors='replace') as reader:
+                while True:
+                    check_cancel(cancelled)
+                    pending += reader.read()
+                    lines = pending.split('\n'); pending = lines.pop()
+                    for line in lines:
+                        try:
+                            progress = json.loads(line)
+                        except (ValueError, TypeError):
+                            continue
+                        if isinstance(progress, dict) and progress.get('stage') == 'tracking':
+                            frame = int(progress['frame'])
+                            update(stage='tracking', progress=min(60, round(frame/max(1,total_frames)*60)), sampled_frames=frame)
+                    if process.poll() is not None:
+                        break
+                    time.sleep(.1)
+            if process.returncode:
+                tail = log_path.read_text(encoding='utf-8', errors='replace')[-800:]
+                raise RuntimeError(f'{MODEL_NAMES[model]} 推理失败：{tail}')
+        finally:
+            stop_process(process)
+    return output
+
+
+def analyze(source, directory, options, update, cancelled):
+    began = time.monotonic()
+    model = options.get('tracking_model')
+    if model not in ('fdta', 'camel'):
+        raise ValueError('不支持的跟踪模型')
+    if not native_available(model):
+        raise RuntimeError(MODEL_NAMES[model]+' 的权重或隔离依赖尚未准备完成')
+    source, directory = Path(source).resolve(), Path(directory).resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    import shutil
+    if not shutil.which('ffmpeg'):
+        raise RuntimeError('缺少 ffmpeg')
+    capture = cv2.VideoCapture(str(source))
+    try:
+        if not capture.isOpened():
+            raise ValueError('无法打开录像')
+        fps = capture.get(cv2.CAP_PROP_FPS)
+        count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        width, height = int(capture.get(3)), int(capture.get(4))
+        if not math.isfinite(fps) or not 0 < fps <= 240:
+            raise ValueError('录像帧率无效')
+    finally:
+        capture.release()
+    check_cancel(cancelled)
+    sample_fps = options.get('sample_fps', 8)
+    output_fps = min(fps, sample_fps)
+    total_samples = math.ceil(count * output_fps / fps) if count > 0 else 0
+    output = run_tracker(model, source, directory, total_samples, update, cancelled, sample_fps)
+    summary = json.loads((output / 'summary.json').read_text(encoding='utf-8'))
+    frames = int(summary['frames'])
+    expected = total_samples if count > 0 else frames
+    if count > 0 and frames < expected - max(3, int(sample_fps*.5)):
+        raise RuntimeError(f'录像提前解码结束：{frames}/{expected} 个采样帧')
+    update(stage='linking', progress=62)
+    items, mapping, people, processed, shots = import_native_tracks(output/'tracks.jsonl', directory, frames, cancelled)
+    weak = sum(p['weak_track'] for p in people)
+    warnings = [f'{weak} 个人物编号仅有 1–2 次观测，可能为瞬时误检，请结合视频复核。'] if weak else []
+    return finalize(source, directory, options, update, cancelled,
+                    fps=fps, frame_index=count, width=width, height=height, sample_fps=output_fps,
+                    processed=processed, shot=shots, items=items, mapping=mapping, people=people,
+                    decisions=[], uncertain=[], unassigned=0, began=began, warnings=warnings)

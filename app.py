@@ -32,6 +32,7 @@ import sources
 import storage
 import stress_test
 import stream_api
+import identity_api
 import vlm
 import worker
 import yolo_detector
@@ -48,6 +49,7 @@ log = logging.getLogger("traffic.app")
 
 app = FastAPI(title="城市交通多模态智能体指挥中枢", version="3.0")
 app.include_router(stream_api.router)
+app.include_router(identity_api.router)
 _stream_viewers = 0
 _stream_lock = threading.Lock()
 
@@ -109,6 +111,7 @@ def _startup() -> None:
 
 @app.on_event("shutdown")
 def _shutdown() -> None:
+    identity_api.shutdown()
     stream_api.shutdown()
     worker.shutdown()
     vlm.shutdown()

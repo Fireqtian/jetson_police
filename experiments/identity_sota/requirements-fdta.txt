@@ -1,0 +1,8 @@
+# Reuse the existing NVIDIA PyTorch/torchvision/CUDA stack.
+accelerate==1.10.1
+einops==0.8.1
+PyYAML==6.0.2
+packaging==25.0
+psutil==7.0.0
+safetensors==0.6.2
+# SciPy 1.13.1 is provided by the isolated identity dependencies.

@@ -1,0 +1,50 @@
+{
+  "sources": [
+    {
+      "path": "trackers/bot_sort.py",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/ultralytics/trackers/bot_sort.py",
+      "bytes": 10494
+    },
+    {
+      "path": "trackers/byte_tracker.py",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/ultralytics/trackers/byte_tracker.py",
+      "bytes": 20818
+    },
+    {
+      "path": "trackers/basetrack.py",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/ultralytics/trackers/basetrack.py",
+      "bytes": 4423
+    },
+    {
+      "path": "trackers/utils/kalman_filter.py",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/ultralytics/trackers/utils/kalman_filter.py",
+      "bytes": 21349
+    },
+    {
+      "path": "trackers/utils/matching.py",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/ultralytics/trackers/utils/matching.py",
+      "bytes": 7162
+    },
+    {
+      "path": "trackers/utils/gmc.py",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/ultralytics/trackers/utils/gmc.py",
+      "bytes": 14557
+    },
+    {
+      "path": "ULTRALYTICS-LICENSE",
+      "url": "https://raw.githubusercontent.com/ultralytics/ultralytics/v8.3.0/LICENSE",
+      "bytes": 34523
+    },
+    {
+      "path": "osnet.py",
+      "url": "https://raw.githubusercontent.com/KaiyangZhou/deep-person-reid/f8cd150fdf77e8d9e1ed143b7f308c2c609ded50/torchreid/models/osnet.py",
+      "bytes": 17037
+    },
+    {
+      "path": "OSNET-LICENSE",
+      "url": "https://raw.githubusercontent.com/KaiyangZhou/deep-person-reid/f8cd150fdf77e8d9e1ed143b7f308c2c609ded50/LICENSE",
+      "bytes": 1069
+    }
+  ],
+  "osnet_revision": "f8cd150fdf77e8d9e1ed143b7f308c2c609ded50"
+}

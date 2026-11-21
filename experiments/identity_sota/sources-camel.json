@@ -1,0 +1,20 @@
+[
+  {
+    "repo": "trackinglaboratory/CAMELTrack",
+    "revision": "6759b7c27b99d8f2b8d8a13be69c6dbbb9cc40ff",
+    "file": "camel_bbox_app_kps_global.ckpt",
+    "bytes": 525749730
+  },
+  {
+    "repo": "trackinglaboratory/keypoint_promptable_reid",
+    "revision": "8b062e905989609060c700e7eb526950e220628b",
+    "file": "kpr_dancetrack_sportsmot_posetrack21_occludedduke_market_split0.pth.tar",
+    "bytes": 743965624
+  },
+  {
+    "repo": "Ultralytics/YOLO11",
+    "revision": "8b8ac7d1fae7468f85dbf89670dd66f41f485aab",
+    "file": "yolo11x-pose.pt",
+    "bytes": 118481010
+  }
+]

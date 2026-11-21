@@ -7,7 +7,8 @@
   <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/logo.svg" />
   <link rel="stylesheet" href="/static/vendor/element-plus.css" />
-  <link rel="stylesheet" href="/static/style.css?v=20261019-em-live2" />
+  <link rel="stylesheet" href="/static/style.css?v=20261121-dashboard-title-layout" />
+  <link rel="stylesheet" href="/static/identity.css?v=identity-delete-1" />
 </head>
 <body>
   <div id="app"></div>
@@ -83,13 +84,16 @@
 
             <main class="main">
           <safety-stream v-if="view==='safety'"></safety-stream>
+          <identity-analysis v-if="view==='identity'"></identity-analysis>
           <!-- ===== 大屏 ===== -->
           <div v-if="view==='dashboard'" class="dash-view">
             <div class="dash-titlebar">
-              <div>
+              <div class="dash-heading">
                 <div class="dash-kicker">AI VIDEO AGENT · COMMAND CENTER</div>
-                <div class="dash-title">{{ uiProfile.title }}</div>
-                <div class="dash-subtitle"><i class="ai-dot"></i>本地视频分析 · 可追溯事件证据 · 结果须人工复核</div>
+                <div class="dash-title-row">
+                  <div class="dash-title">{{ uiProfile.title }}</div>
+                  <div class="dash-subtitle"><i class="ai-dot"></i>本地视频分析 · 可追溯事件证据 · 结果须人工复核</div>
+                </div>
               </div>
               <div class="dash-actions">
                 <el-button size="small" class="ghost-btn" @click="loadDashboard">刷新</el-button>
@@ -122,7 +126,7 @@
                 </div>
               </div>
               <div class="ai-models">
-                <div class="ai-model"><span class="dot dot-completed"></span>交通视觉智能体<em>视觉大模型</em></div>
+                <div class="ai-model"><span class="dot dot-completed"></span>公安视觉智能体<em>视觉大模型</em></div>
                 <div class="ai-model"><span class="dot dot-completed"></span>小模型初筛<em>优先运行</em></div>
                 <div class="ai-model"><b>{{ dash.events_today || 0 }}</b><em>今日推理</em></div>
                 <div class="ai-model"><b>{{ cfg.max_concurrent_analysis || 1 }}</b><em>并发槽位</em></div>
@@ -229,7 +233,7 @@
                 <div class="report-preview action-card" @click="openDashboardTarget('reports')">
                   <div class="paper"></div>
                   <div>
-                    <p>交通事件日报</p>
+                    <p>公安事件日报</p>
                     <el-button size="small" class="ghost-btn" @click="switchView('reports')">生成报告</el-button>
                   </div>
                 </div>
@@ -355,7 +359,7 @@
               <div v-else>
                 <div class="detail-head">
                   <div class="detail-title"><span class="file-name">{{ curTask.filename }}</span><span class="dot dot-lg" :class="'dot-'+curTask.status"></span><el-tag size="small" :type="statusType(curTask.status)" effect="plain">{{ statusText(curTask.status) }}</el-tag><span class="muted">{{ fmtDur(curTask.duration_sec) }}</span></div>
-                  <div><el-button v-if="isActive(curTask.status)" size="small" type="warning" plain @click="cancelTask">取消</el-button><el-button size="small" type="danger" plain @click="delTask">删除</el-button></div>
+                  <div><el-button v-if="isActive(curTask.status)" size="small" type="warning" plain @click="cancelTask">取消</el-button><el-button v-if="!isActive(curTask.status) && localVideoUrl(curTask)" size="small" type="primary" plain @click="sendToIdentity">人物身份分析</el-button><el-button size="small" type="danger" plain @click="delTask">删除</el-button></div>
                 </div>
                 <video v-if="taskMedia.localUrl" :src="taskMedia.localUrl" controls preload="metadata" class="video-player"></video>
                 <iframe v-else-if="taskMedia.nativeUrl" :src="taskMedia.nativeUrl" class="video-player native-video-frame" allow="autoplay; fullscreen" loading="eager"></iframe>
@@ -800,7 +804,7 @@
       </el-drawer>
 
       <!-- 交通机器人浮窗 -->
-      <div v-if="authed && view !== 'safety'" class="bot-fab" :class="{open: botOpen}">
+      <div v-if="authed && !['safety', 'identity'].includes(view)" class="bot-fab" :class="{open: botOpen}">
         <div v-if="!botOpen" class="bot-launcher" @click="botOpen = true">
           <div class="bot-avatar"><span>交</span></div>
           <div class="bot-launcher-hint"><b>交通机器人</b><em><i class="ai-dot"></i>问我实时检测</em></div>
@@ -995,6 +999,7 @@
   <script src="/static/vendor/vue.global.js"></script>
   <script src="/static/vendor/element-plus.js"></script>
   <script src="/static/stream.js"></script>
-  <script src="/static/app.js?v=20261029-profile3"></script>
+  <script src="/static/identity.js?v=identity-delete-1"></script>
+  <script src="/static/app.js?v=identity-task-transfer-1"></script>
 </body>
 </html>

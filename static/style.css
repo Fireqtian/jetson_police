@@ -503,6 +503,9 @@ body {
   font-weight: 800;
   letter-spacing: 1px;
 }
+.dash-heading { min-width: 0; }
+.dash-title-row { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
+.dash-title-row .dash-subtitle { margin: 0; }
 .dash-actions { display: flex; gap: 8px; }
 
 .kpi-row {

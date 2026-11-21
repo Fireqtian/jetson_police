@@ -1,0 +1,25 @@
+{
+  "repositories": [
+    {
+      "name": "FDTA",
+      "repo": "Spongebobbbbbbbb/FDTA",
+      "revision": "b3b3b778acf93fa4269663b5ea1fd1d5ff8c6730"
+    },
+    {
+      "name": "CAMELTrack",
+      "repo": "TrackingLaboratory/CAMELTrack",
+      "revision": "bc1c261075b0beacfe71c2896453be83643153c8"
+    },
+    {
+      "name": "KPR",
+      "repo": "VlSomers/keypoint_promptable_reidentification",
+      "revision": "e3e6ee2ffb74fd86a39518ce9a25ff91fbd973fa"
+    }
+  ],
+  "fdta_checkpoint": {
+    "repo": "Spongebobbbbbbbb/FDTA",
+    "revision": "80e61bec363af3a4ca71474f8788b6ede8575b45",
+    "file": "checkpoints/DanceTrack.pth",
+    "bytes": 789476548
+  }
+}

@@ -1,7 +1,7 @@
 const { createApp, h, ref, reactive, computed, onMounted, onBeforeUnmount } = Vue;
 
 createApp({
-  components: { SafetyStream: window.SafetyStream },
+  components: { SafetyStream: window.SafetyStream, IdentityAnalysis: window.IdentityAnalysis },
   template: "#app-tpl",
   setup() {
     const authed = ref(false);
@@ -28,6 +28,7 @@ createApp({
       { title: "算法管理", icon: "🧠", children: [
         { k: "presets", t: "智能体库" },
         { k: "det-tasks", t: "零样本任务" },
+        { k: "identity", t: "人物身份分析" },
         { k: "filters", t: "误报优化" },
         { k: "runs", t: "运行记录" },
       ] },
@@ -49,7 +50,7 @@ createApp({
         { k: "storage", t: "存储管理" },
       ] },
     ];
-    const _tabTitle = { dashboard: "首页大屏", sources: "数据源管理", safety: "逐帧安全巡检", presets: "智能体库", "det-tasks": "零样本任务", filters: "误报优化", runs: "运行记录", alerts: "告警中心", review: "复审任务", gallery: "底库管理", samples: "样本回流", reports: "报表中心", benchmark: "准确率评测", stress: "压力测试", emergency: "应急指挥", users: "用户管理", audit: "审计日志", storage: "存储管理" };
+    const _tabTitle = { dashboard: "首页大屏", sources: "数据源管理", safety: "逐帧安全巡检", identity: "人物身份分析", presets: "智能体库", "det-tasks": "零样本任务", filters: "误报优化", runs: "运行记录", alerts: "告警中心", review: "复审任务", gallery: "底库管理", samples: "样本回流", reports: "报表中心", benchmark: "准确率评测", stress: "压力测试", emergency: "应急指挥", users: "用户管理", audit: "审计日志", storage: "存储管理" };
     function badgeFor(k) {
       if (k === "alerts") return alertStats.active || 0;
       if (k === "review") return rvStats.pending || 0;
@@ -981,6 +982,12 @@ createApp({
         ElementPlus.ElMessage.error(e.message || "任务详情加载失败");
       }
     }
+    function sendToIdentity() {
+      const task = curTask.value;
+      if (!task || isActive(task.status) || !localVideoUrl(task)) return;
+      window.__identitySourceTask = { id: task.id, filename: task.filename || "录像" };
+      switchView("identity");
+    }
     function startTaskPoll(request) {
       const canPoll = () => isCurrentTaskRequest(request) && curTask.value &&
         curTask.value.id === request.id && isActive(curTask.value.status);
@@ -1528,7 +1535,7 @@ createApp({
       loadPresets, skillsFor,
       loadDetTasks, openTaskDlg, createDetTask, delDetTask, openRunDlg, createRun,
       loadFilters, openFilterDlg, createFilterRule, delFilterRule,
-      customUpload, beforeUpload, selectTask, cancelTask, delTask,
+      customUpload, beforeUpload, selectTask, sendToIdentity, cancelTask, delTask,
       loadAlerts, ackAlert, resolveAlert, openEmergencyFromAlert,
       loadReview, openReview, doReview,
       loadGalleries, openGalleryDlg, createGallery, delGallery, addGalleryItem, delGalleryItem,
