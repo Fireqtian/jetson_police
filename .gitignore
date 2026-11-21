@@ -15,3 +15,13 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+
+# Local inference weights and compiled model artifacts
+/models/**/*.pt
+/models/**/*.pth
+/models/**/*.onnx
+/models/**/*.safetensors
+/models/**/*.engine
+/models/**/*.plan
+/models/**/*.ckpt
+/models/**/*.bin
