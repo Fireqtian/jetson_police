@@ -7,7 +7,7 @@
   <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/logo.svg" />
   <link rel="stylesheet" href="/static/vendor/element-plus.css" />
-  <link rel="stylesheet" href="/static/style.css?v=20261121-dashboard-title-layout" />
+  <link rel="stylesheet" href="/static/style.css?v=20261122-dashboard-monitor-errors" />
   <link rel="stylesheet" href="/static/identity.css?v=identity-delete-1" />
   <link rel="stylesheet" href="/static/multistream.css?v=run-pipeline-1" />
 </head>
@@ -175,15 +175,16 @@
 
               <section class="panel cockpit-panel dashboard-video-panel">
                 <div class="panel-title"><span>③</span>热点监控</div>
-                <div v-if="recentUploadVideo" class="dashboard-video-content">
-                  <div class="dashboard-video-name" :title="recentUploadVideo.filename">{{ recentUploadVideo.filename || recentUploadVideo.id }}</div>
-                  <video :key="recentUploadVideo.id" :src="localVideoUrl(recentUploadVideo)" controls autoplay muted loop playsinline preload="metadata" class="dashboard-video-player"></video>
-                  <div class="dashboard-video-meta">监控状态 · {{ statusText(recentUploadVideo.status) }}</div>
+                <div class="dashboard-video-grid">
+                  <div v-for="(source, index) in dashboardMonitorSources" :key="source.id || ('empty-' + index)" class="dashboard-video-tile">
+                    <div class="dashboard-video-tile-head"><span>{{ source.name || source.filename || '监控画面 ' + (index + 1) }}</span><i :class="source.online ? 'is-online' : ''">{{ source.online ? '在线' : '监控' }}</i></div>
+                    <video v-if="source.uri && source.id" :key="'source-' + source.id" :src="'/api/sources/' + source.id + '/video'" autoplay muted playsinline preload="none" class="dashboard-video-player" @error="onDashboardVideoError(source, $event)"></video>
+                    <video v-else-if="source.file_path" :key="source.id" :src="localVideoUrl(source)" autoplay muted loop playsinline preload="metadata" class="dashboard-video-player" @error="onDashboardVideoError(source, $event)"></video>
+                    <div v-if="dashboardVideoErrors[source.id || source.file_path]" class="dashboard-video-error">{{ dashboardVideoErrors[source.id || source.file_path] }}</div>
+                    <div v-if="!source.uri && !source.file_path && !dashboardVideoErrors[source.id || source.file_path]" class="dashboard-video-empty">暂无监控画面</div>
+                  </div>
                 </div>
-                <div v-else class="dashboard-video-empty">
-                  <span>暂无监控画面</span>
-                  <el-button size="small" class="ghost-btn" @click="openDashboardTarget('runs')">查看监控</el-button>
-                </div>
+                <el-button v-if="!sourcesItems.length && !recentUploadVideo" size="small" class="ghost-btn dashboard-video-action" @click="openDashboardTarget('sources')">添加视频源</el-button>
               </section>
 
               <section class="panel cockpit-panel right-stack">
@@ -1003,6 +1004,6 @@
   <script src="/static/stream.js"></script>
   <script src="/static/multistream.js?v=run-pipeline-1"></script>
   <script src="/static/identity.js?v=identity-delete-1"></script>
-  <script src="/static/app.js?v=run-pipeline-1"></script>
+  <script src="/static/app.js?v=dashboard-video-errors-2"></script>
 </body>
 </html>

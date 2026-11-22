@@ -772,11 +772,16 @@ body {
   box-shadow: inset 0 0 28px rgba(34, 211, 238, .12);
 }
 .dashboard-video-panel { display: flex; flex-direction: column; min-height: 390px; }
-.dashboard-video-content { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 9px; }
-.dashboard-video-name { overflow: hidden; color: #d8f2ff; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.dashboard-video-player { display: block; width: 100%; flex: 1; min-height: 260px; max-height: 460px; border: 1px solid rgba(34,211,238,.24); border-radius: 6px; background: #020b14; object-fit: contain; }
-.dashboard-video-meta { color: #87aabe; font-size: 11px; }
-.dashboard-video-empty { display: flex; flex: 1; min-height: 280px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #91adbf; }
+.dashboard-video-grid { display: grid; flex: 1; min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(120px, 1fr)); gap: 9px; }
+.dashboard-video-tile { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid rgba(34,211,238,.18); border-radius: 6px; background: rgba(2, 11, 20, .7); }
+.dashboard-video-tile-head { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; color: #d8f2ff; font-size: 11px; }
+.dashboard-video-tile-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard-video-tile-head i { flex: none; color: #87aabe; font-size: 10px; font-style: normal; }
+.dashboard-video-tile-head i.is-online { color: #68dfce; }
+.dashboard-video-player { display: block; width: 100%; min-height: 0; flex: 1; border: 0; background: #020b14; object-fit: contain; }
+.dashboard-video-empty { display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; color: #68869a; font-size: 11px; }
+.dashboard-video-error { position: absolute; inset: 34px 6px 6px; display: flex; align-items: center; justify-content: center; padding: 8px; color: #ffb2bd; background: rgba(2, 11, 20, .92); text-align: center; font-size: 11px; }
+.dashboard-video-action { align-self: flex-end; margin-top: 8px; }
 .map-toolbar {
   position: absolute;
   z-index: 4;

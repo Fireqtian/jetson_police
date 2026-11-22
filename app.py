@@ -6,7 +6,11 @@ Phase 3：数据源 / 检测任务(零样本) / 底库 / 告警生命周期 / �
 import json
 import logging
 import os
+import select
+import shutil
+import subprocess
 import threading
+import time
 import uuid
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
@@ -52,6 +56,8 @@ app.include_router(stream_api.router)
 app.include_router(identity_api.router)
 _stream_viewers = 0
 _stream_lock = threading.Lock()
+_video_viewers = 0
+_video_lock = threading.Lock()
 
 
 # ---------------- 中间件：鉴权 + actor 注入 ----------------
@@ -285,6 +291,99 @@ def source_stream(sid: str):
                 _stream_viewers = max(0, _stream_viewers - 1)
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/api/sources/{sid}/video")
+def source_video(sid: str):
+    """Transcode a source into browser-playable fragmented MP4 for a video element."""
+    global _video_viewers
+    src = db.get_source(sid)
+    if not src:
+        raise HTTPException(404, "数据源不存在")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise HTTPException(503, "服务器未安装 ffmpeg，无法播放视频流")
+    with _video_lock:
+        if _video_viewers >= max(1, config.STREAM_VIDEO_MAX_VIEWERS):
+            raise HTTPException(429, "视频预览并发已达上限")
+        _video_viewers += 1
+
+    edge = max(256, int(config.STREAM_PREVIEW_MAX_EDGE))
+    fps = max(1, min(15, int(config.STREAM_PREVIEW_FPS)))
+    process = None
+    try:
+        process = subprocess.Popen(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+             "-fflags", "nobuffer", "-flags", "low_delay", "-i", src["uri"],
+             "-an", "-vf", f"fps={fps},scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease",
+             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+             "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-sc_threshold", "0",
+             "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+             "-frag_duration", "500000", "-f", "mp4", "pipe:1"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        deadline = time.monotonic() + 12.0
+        first_data = bytearray()
+        while b"moof" not in first_data or b"mdat" not in first_data:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise HTTPException(502, "视频源未能在 12 秒内输出可播放画面")
+            ready, _, _ = select.select([process.stdout], [], [], remaining)
+            if not ready:
+                raise HTTPException(502, "视频源未能在 12 秒内输出可播放画面")
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                raise HTTPException(502, "视频源已断开或没有可解码画面")
+            first_data.extend(chunk)
+        first_chunk = bytes(first_data)
+    except HTTPException:
+        log.warning("视频预览未能启动 source_id=%s detail=%s", sid, "首段视频数据超时或视频源不可用")
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            if process.stdout:
+                process.stdout.close()
+        with _video_lock:
+            _video_viewers = max(0, _video_viewers - 1)
+        raise
+    except Exception as exc:
+        log.warning("视频预览转码启动失败 source_id=%s error=%s", sid, type(exc).__name__)
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            if process.stdout:
+                process.stdout.close()
+        with _video_lock:
+            _video_viewers = max(0, _video_viewers - 1)
+        raise HTTPException(502, "无法启动视频转码") from exc
+
+    def gen():
+        global _video_viewers
+        try:
+            yield first_chunk
+            while True:
+                chunk = process.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            if process is not None:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                if process.stdout:
+                    process.stdout.close()
+            with _video_lock:
+                _video_viewers = max(0, _video_viewers - 1)
+
+    return StreamingResponse(gen(), media_type="video/mp4", headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
 
 
 @app.delete("/api/sources/{sid}")

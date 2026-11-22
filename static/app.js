@@ -71,6 +71,7 @@ createApp({
     // 大屏
     const dash = ref({ sources: 0, online_sources: 0, tasks: 0, events_today: 0, pending_review: 0, alerts_active: 0, alerts_today: 0, source_cards: [], recent_alerts: [] });
     const recentUploadVideo = ref(null);
+    const dashboardVideoErrors = reactive({});
     const dashboardMapMode = ref("risk");
     const aiQuestion = ref("今日风险最高的数据源是哪里？");
     const aiAnswer = ref("系统将根据活跃告警、待复核数量与事件密度综合排序，优先推送异常源。");
@@ -89,6 +90,11 @@ createApp({
     let amapSdkPromise = null;
     // 数据源
     const sourcesItems = ref([]);
+    const dashboardMonitorSources = computed(() => {
+      const sources = sourcesItems.value.slice(0, 4);
+      if (!sources.length && recentUploadVideo.value) sources.push(recentUploadVideo.value);
+      return Array.from({ length: 4 }, (_, index) => sources[index] || { id: "", name: "" });
+    });
     const srcDlg = ref(false);
     const sourceKindOptions = [
       { label: "RTSP 摄像头", value: "rtsp" },
@@ -790,12 +796,23 @@ createApp({
     }
     async function loadDashboard() {
       try {
-        dash.value = await (await api("/api/dashboard")).json();
-        const rows = await (await api("/api/tasks")).json();
+        const [dashboardResponse, tasksResponse, sourcesResponse] = await Promise.all([
+          api("/api/dashboard"), api("/api/tasks"), api("/api/sources"),
+        ]);
+        dash.value = await dashboardResponse.json();
+        const rows = await tasksResponse.json();
+        const sourceData = await sourcesResponse.json();
+        sourcesItems.value = sourceData.items || [];
         recentUploadVideo.value = (Array.isArray(rows) ? rows : []).find(row => row.file_path && !/^(https?|rtsp|rtmp|tcp|udp):\/\//i.test(row.file_path)) || null;
         resetTileFallback();
         renderAmapDashboard();
       } catch (e) {}
+    }
+    function onDashboardVideoError(source, event) {
+      const mediaError = event && event.target && event.target.error;
+      dashboardVideoErrors[source.id || source.file_path] = mediaError
+        ? `视频加载失败（错误码 ${mediaError.code}）`
+        : "视频加载失败";
     }
 
     // ---- 数据源 ----
@@ -1518,7 +1535,7 @@ createApp({
     return {
       rvStats, loadBenchmarkInfo, vlmRawOpen, vlmLogOpen, vlmSummary, vlmTag, vlmLogGroups, vlmLogStats, toggleVlmGroup,
       authed, authDisabled, user, loginForm, cfg, currentClock, view, menuTree, sidebarCollapsed, openTabs, dash,
-      dashboardMapMode, aiQuestion, aiAnswer, amapEl, amapReady, amapLoading, amapError, hasGeoSources, hasSourceLngLat, mapFallbackTiles, mapHeatPoints, tileFallbackReady, onTileFallbackLoad, onTileFallbackError, tilePointStyle, heatPointStyle,
+      dashboardMapMode, dashboardMonitorSources, dashboardVideoErrors, onDashboardVideoError, aiQuestion, aiAnswer, amapEl, amapReady, amapLoading, amapError, hasGeoSources, hasSourceLngLat, mapFallbackTiles, mapHeatPoints, tileFallbackReady, onTileFallbackLoad, onTileFallbackError, tilePointStyle, heatPointStyle,
       sourcesItems, srcDlg, srcForm, srcEditing, previewNonce, previewDlg, previewSrc, refreshPreview, openPreview,
       detTasks, taskDlg, taskForm, objectPresets, runDlg, runForm, uploadTask, uiProfile, persistUploadTask, sourceKindOptions, cameraSampleUrl,
       presetsItems, filterRules, filterStats, filterDlg, filterForm,
