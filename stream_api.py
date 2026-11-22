@@ -7,6 +7,7 @@ import struct
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -34,6 +35,7 @@ class StreamStart(BaseModel):
     fight_threshold: float = Field(default=.65, ge=.05, le=.99, allow_inf_nan=False)
     tiled: bool = True
     describe: bool = False
+    send_frames: bool = True
 
 
 def is_running(task_id=None):
@@ -82,7 +84,10 @@ def start_stream(options: StreamStart, request: Request):
     if options.source_id and source is None:
         raise HTTPException(404, '数据源不存在')
     if source is not None and not video.is_stream_path(source['uri']):
-        raise HTTPException(422, '本地视频请从浏览器逐帧送入；摄像头请选择网络流源')
+        source_path = Path(source['uri'])
+        local_path = source_path.resolve()
+        if source.get('kind') != 'file' or source_path.is_symlink() or local_path.parent != config.UPLOAD_DIR.resolve() or not local_path.is_file():
+            raise HTTPException(422, '本地视频必须是「数据源管理」中受管理的上传录像')
     with _sessions_lock:
         _expire_locked(time.monotonic())
         if len(_sessions) >= config.MAX_STREAMS:
@@ -174,19 +179,22 @@ def _infer(detector, frame, seq, pts, received, history):
     return result, context, evidence
 
 
-def _publish_prepare(key, frame, result, received, evidence):
+def _publish_prepare(key, frame, result, received, evidence, include_frame=True):
     import cv2
     from streaming import render_frame
-    annotated = render_frame(frame, result)
+    annotated = render_frame(frame, result) if include_frame else None
     for event in result['new_events']:
         source = evidence.get(event['id'])
         event_frame = source['frame'] if source else frame
-        event_annotated = render_frame(event_frame, {'boxes': event['boxes']}) if source else annotated
+        event_annotated = render_frame(event_frame, {'boxes': event['boxes']}) if source or not include_frame else annotated
         filename = f'{key}_{event["id"]}.jpg'
         if not cv2.imwrite(str(config.SNAPSHOT_DIR/filename), event_annotated):
             raise RuntimeError('事件证据保存失败')
         db.save_stream_event(key, event, filename)
-    return _encode_packet(result, annotated, received)
+    if include_frame:
+        return _encode_packet(result, annotated, received)
+    result['metrics']['frame_age_ms'] = (time.monotonic()-received)*1000
+    return None
 
 
 def _write_trace(trace, lines):
@@ -244,7 +252,7 @@ async def _run_session(socket, key, session):
     scene_history = deque(maxlen=30)
     scene_state = {'slot': 0, 'sent_slot': -1}
     state = {'last_seq': -1, 'last_pts': -1., 'dropped': 0, 'received': 0, 'processed': 0, 'inflight': 0}
-    transport = 'registered_stream' if session['source'] is not None else 'browser_frame_packets'
+    transport = ('registered_stream' if video.is_stream_path(session['source']['uri']) else 'registered_file') if session['source'] is not None else 'browser_frame_packets'
     tasks = []
     describer = None
     trace = None
@@ -366,7 +374,7 @@ async def _run_session(socket, key, session):
                         raise ValueError('控制消息过大')
                     command=json.loads(message['text'])
                     kind=command.get('type')
-                    if kind=='painted':
+                    if kind in ('painted', 'result_received'):
                         acknowledge(command.get('seq'),command.get('epoch'))
                     elif kind=='end' and session['source'] is None:
                         input_done.set()
@@ -382,6 +390,42 @@ async def _run_session(socket, key, session):
             stop.set()
 
     async def source_frames():
+        if not video.is_stream_path(session['source']['uri']):
+            import cv2
+            cap = await run_in_threadpool(video.open_capture, session['source']['uri'], stop.is_set)
+            if cap is None or not cap.isOpened():
+                if cap is not None:
+                    cap.release()
+                fail(RuntimeError('无法打开已登记的本地录像'))
+                return
+            try:
+                fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+                sample_interval = 1.0 / max(1.0, config.STREAM_READER_FPS)
+                started = time.monotonic()
+                last_emit = -sample_interval
+                seq = 0
+                while not stop.is_set():
+                    ok, frame = await run_in_threadpool(cap.read)
+                    if not ok:
+                        break
+                    pts = max(0.0, float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0) / 1000.0)
+                    if pts <= last_emit:
+                        pts = last_emit + (1.0 / fps if fps > 0 else sample_interval)
+                    if pts - last_emit < sample_interval:
+                        continue
+                    wait = started + pts - time.monotonic()
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    captured = time.monotonic()
+                    put_frame((seq, pts, frame, captured))
+                    seq += 1
+                    last_emit = pts
+            except Exception as error:
+                fail(error)
+            finally:
+                cap.release()
+                input_done.set()
+            return
         reader=video.acquire_stream_reader(session['source']['uri'],full_rate=True)
         last_id=None
         beginning=None
@@ -437,7 +481,7 @@ async def _run_session(socket, key, session):
                     result['metrics']['server_dropped'] = state['dropped']
                     result['metrics']['received_frames'] = state['received']
                     result['metrics']['input_transport'] = transport
-                    packet = await run_in_threadpool(_publish_prepare, key, frame, result, received, evidence)
+                    packet = await run_in_threadpool(_publish_prepare, key, frame, result, received, evidence, options.send_frames)
                     if stop.is_set():
                         break
                     record_key = result['epoch'], seq
@@ -448,7 +492,10 @@ async def _run_session(socket, key, session):
                             _, old = pending_red.popitem(last=False)
                             for event in old['events']:
                                 description_update({**event, 'description_status': 'not_displayed'})
-                    await socket.send_bytes(packet)
+                    if packet is not None:
+                        await socket.send_bytes(packet)
+                    else:
+                        await socket.send_json({'type':'metrics','seq':seq,'epoch':result['epoch'],'metrics':result['metrics']})
                     published = time.monotonic()
                     result['published_at'] = published
                     trace_lines.append(json.dumps(result, ensure_ascii=False)+'\n')
