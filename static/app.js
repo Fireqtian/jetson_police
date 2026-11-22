@@ -557,11 +557,13 @@ createApp({
       else if (k === "reports") loadReports();
       else if (k === "benchmark") loadBenchmarkInfo();
       else if (k === "stress") refreshTasks();
+      else if (k === "runs") refreshTasks();
       else if (k === "emergency") loadEmergency();
       else if (k === "users") loadUsers();
       else if (k === "audit") loadAudit();
       else if (k === "storage") loadStorage();
     }
+    function openMultistreamRun(id) { switchView("runs"); if (id) selectTask(id); }
     function setDashboardMapMode(mode) {
       dashboardMapMode.value = mode;
       if (mode === "alerts") loadAlertStats();
@@ -1530,7 +1532,7 @@ createApp({
       emergency, emergencyForm, emergencyExecute, emergencyPlan, emergencyPlanLoading, emergencyRun, emergencySections, emergencyPlanCards, emSituation, emStream, emNow, emSectionProgress, emRunSteps, fmtAgo, selectEmergencyAlert, cancelEmergencyPlan, cancelEmergencyRun, botOpen, botMessages, botInput, botLoading, askBot, sendBot, usersItems, userDlg, userForm,
       isActive, statusText, statusType, evtColor, lvlColor, lvlLabel, revColor, revLabel, fmtTs, fmtDur, fmtArr,
       snapshotUrl, alertStatusLabel, alertStatusType,
-      doLogin, doLogout, switchView, onMenuSelect, closeTab, badgeFor,
+      doLogin, doLogout, switchView, openMultistreamRun, onMenuSelect, closeTab, badgeFor,
       setDashboardMapMode, openSourceCreate, openDashboardTarget, openRiskLevel, openMapSource, runBuiltinFromDashboard, askDashboard,
       loadDashboard, loadSources, openSourceEdit, createSource, createSourceAndRun, testSource, delSource, startSourceRun,
       loadPresets, skillsFor,

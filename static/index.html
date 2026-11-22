@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/vendor/element-plus.css" />
   <link rel="stylesheet" href="/static/style.css?v=20261121-dashboard-title-layout" />
   <link rel="stylesheet" href="/static/identity.css?v=identity-delete-1" />
-  <link rel="stylesheet" href="/static/multistream.css?v=multistream-2" />
+  <link rel="stylesheet" href="/static/multistream.css?v=run-pipeline-1" />
 </head>
 <body>
   <div id="app"></div>
@@ -85,7 +85,7 @@
 
             <main class="main">
           <safety-stream v-if="view==='safety'"></safety-stream>
-          <multi-stream-inference v-if="view==='multistream'"></multi-stream-inference>
+          <multi-stream-inference v-if="view==='multistream'" @open-run="openMultistreamRun" @open-view="switchView"></multi-stream-inference>
           <identity-analysis v-if="view==='identity'"></identity-analysis>
           <!-- ===== 大屏 ===== -->
           <div v-if="view==='dashboard'" class="dash-view">
@@ -1001,8 +1001,8 @@
   <script src="/static/vendor/vue.global.js"></script>
   <script src="/static/vendor/element-plus.js"></script>
   <script src="/static/stream.js"></script>
-  <script src="/static/multistream.js?v=multistream-3"></script>
+  <script src="/static/multistream.js?v=run-pipeline-1"></script>
   <script src="/static/identity.js?v=identity-delete-1"></script>
-  <script src="/static/app.js?v=multistream-1"></script>
+  <script src="/static/app.js?v=run-pipeline-1"></script>
 </body>
 </html>

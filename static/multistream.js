@@ -1,26 +1,37 @@
 (() => {
   'use strict';
   const { defineComponent, ref, reactive, computed, onMounted, onBeforeUnmount } = window.Vue;
+  const STORAGE_KEY = 'traffic-multistream-runs-v1';
+  const blankSlot = index => ({ index, sourceId: '', detTaskId: 'builtin9', runId: '', task: null, events: [], vlmLog: [], alerts: [], loading: false, error: '', videoEl: null });
+  function readSavedSlots() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      return Array.from({ length: 3 }, (_, index) => Object.assign(blankSlot(index + 1), saved[index] || {}));
+    } catch { return Array.from({ length: 3 }, (_, index) => blankSlot(index + 1)); }
+  }
   window.MultiStreamInference = defineComponent({
     name: 'MultiStreamInference',
-    setup() {
-      const sources = ref([]), limit = ref(1), serverActive = ref(0), scheduler = ref(null), error = ref('');
-      const scenarios = ref(['knife', 'fight']);
-      const describe = ref(true);
-      const busy = ref(false);
-      const slots = reactive(Array.from({ length: 3 }, (_, i) => ({ index: i + 1, sourceId: '', id: null, status: 'idle', previewing: false, videoEl: null, events: [], processed: 0, metrics: {}, fault: '' })));
-      let alive = true;
-      const active = computed(() => slots.filter(s => s.id).length);
-      const sourceFor = id => sources.value.find(s => String(s.id) === String(id));
+    emits: ['open-run', 'open-view'],
+    setup(_, { emit }) {
+      const sources = ref([]), detTasks = ref([]), config = ref({}), error = ref(''), busy = ref(false);
+      const slots = reactive(readSavedSlots());
+      const activeCount = computed(() => slots.filter(slot => ['pending', 'processing'].includes(slot.task?.status)).length);
+      let alive = true, timer = null, polling = false;
+      const sourceFor = id => sources.value.find(source => String(source.id) === String(id));
+      const taskFor = id => detTasks.value.find(task => task.id === id);
       const sourceName = id => sourceFor(id)?.name || '';
-      const sourceIsFile = id => sourceFor(id)?.kind === 'file';
-      const previewUrl = id => {
+      const isFile = id => sourceFor(id)?.kind === 'file';
+      const isActive = slot => ['pending', 'processing'].includes(slot.task?.status);
+      const statusName = status => ({ pending: '排队中', processing: '分析中', completed: '已完成', failed: '异常结束', cancelled: '已取消', cancelling: '正在取消' })[status] || '未启动';
+      const sourcePreview = id => {
         const source = sourceFor(id);
         if (!source || !id) return '';
         if (source.kind === 'file') return `/uploads/${encodeURIComponent(String(source.uri).split(/[\\/]/).pop())}`;
         return `/api/sources/${encodeURIComponent(id)}/stream`;
       };
-      const phase = status => ({ idle: '待机', starting: '启动中', connecting: '连接中', warming: '模型预热', running: '推理中', stopped: '已停止', ended: '已结束', error: '异常', disconnected: '连接断开' })[status] || status;
+      function saveSlots() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(slots.map(slot => ({ sourceId: slot.sourceId, detTaskId: slot.detTaskId, runId: slot.runId })))); } catch {}
+      }
       async function api(path, options = {}) {
         const response = await fetch(path, { ...options, credentials: 'same-origin' });
         if (!response.ok) {
@@ -29,105 +40,117 @@
         }
         return response.json();
       }
-      async function refresh() {
+      async function loadResources() {
         error.value = '';
         try {
-          const [sourceData, streamData] = await Promise.all([api('/api/sources'), api('/api/streams')]);
-          sources.value = (sourceData.items || []).filter(s => /^(https?|rtsp|rtmp|tcp|udp):/i.test(s.uri || '') || (s.kind === 'file' && !!s.uri));
-          limit.value = Math.max(1, Number(streamData.max_streams) || 1); serverActive.value = (streamData.items || []).length; scheduler.value = streamData.scheduler || null;
-          return true;
-        } catch (e) { if (alive) error.value = e.message; return false; }
-      }
-      function updateEvent(slot, event) {
-        if (!event || event.id == null) return;
-        const i = slot.events.findIndex(item => String(item.id) === String(event.id));
-        const previous = i >= 0 ? slot.events.splice(i, 1)[0] : {};
-        slot.events.unshift({ ...previous, ...event });
-        slot.events.splice(10);
-      }
-      function stop(slot, keepError = false) {
-        const id = slot.id, socket = slot.socket;
-        slot.id = null; slot.socket = null;
-        if (socket) { socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null; try { socket.close(); } catch {} }
-        slot.previewing = false;
-        if (slot.videoEl) { slot.videoEl.pause(); try { slot.videoEl.currentTime = 0; } catch {} slot.videoEl = null; }
-        if (id) { serverActive.value = Math.max(0, serverActive.value - 1); api(`/api/streams/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive: true }).catch(() => {}); }
-        slot.status = keepError ? 'error' : 'stopped';
-      }
-      function receive(slot, sessionId, data) {
-        if (!alive || slot.id !== sessionId) return;
-        try {
-          if (typeof data === 'string') {
-            const message = JSON.parse(data);
-            if (message.type === 'ready') { slot.status = 'warming'; if (sourceIsFile(slot.sourceId)) slot.videoEl?.play().catch(() => { slot.fault = '本地录像自动播放失败，请点击画面播放'; }); }
-            else if (message.type === 'description') updateEvent(slot, message.event);
-            else if (message.type === 'metrics') {
-              if (!slot.socket || slot.socket.readyState !== WebSocket.OPEN) throw new Error('推理连接已断开');
-              slot.socket.send(JSON.stringify({ type: 'result_received', seq: message.seq, epoch: message.epoch }));
-              slot.status = 'running'; slot.processed = message.metrics?.processed || slot.processed + 1; slot.metrics = message.metrics || {};
-            }
-            else if (message.type === 'error') { slot.fault = typeof message.error === 'string' ? message.error : '推理服务返回错误'; stop(slot, true); }
-            else if (message.type === 'status') slot.status = message.status === 'running' ? 'running' : (message.status || slot.status);
-            else if (message.type === 'end') { slot.status = message.status === 'completed' ? 'ended' : 'error'; slot.id = null; slot.socket = null; serverActive.value = Math.max(0, serverActive.value - 1); }
-            return;
+          const [sourceData, taskData, runtime] = await Promise.all([api('/api/sources'), api('/api/det-tasks'), api('/api/config')]);
+          sources.value = (sourceData.items || []).filter(source => /^(https?|rtsp|rtmp|tcp|udp):/i.test(source.uri || '') || (source.kind === 'file' && !!source.uri));
+          detTasks.value = (taskData.items || []).filter(task => task.status === 'enabled');
+          config.value = runtime || {};
+          for (const slot of slots) {
+            if (!taskFor(slot.detTaskId)) slot.detTaskId = taskFor(runtime.active_det_task)?.id || 'builtin9';
           }
-          if (!(data instanceof ArrayBuffer) || data.byteLength < 5) throw new Error('无效的推理结果帧');
-          const size = new DataView(data).getUint32(0, false);
-          if (!size || size > 1024 * 1024 || size + 4 >= data.byteLength) throw new Error('结果帧头无效');
-          const header = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size)));
-          if (header.type !== 'frame' || String(header.session_id) !== String(sessionId)) throw new Error('结果帧与会话不匹配');
-          if (!slot.socket || slot.socket.readyState !== WebSocket.OPEN) throw new Error('推理连接已断开');
-          slot.socket.send(JSON.stringify({ type: 'result_received', seq: header.seq, epoch: header.epoch }));
-          slot.status = 'running'; slot.processed = header.metrics?.processed || slot.processed + 1; slot.metrics = header.metrics || {};
-        } catch (e) { slot.fault = e.message; stop(slot, true); }
+          saveSlots();
+          await pollSlots();
+        } catch (e) { if (alive) error.value = e.message; }
       }
-      async function start(slot) {
-        if (!slot.sourceId || !scenarios.value.length || slot.id || busy.value) return;
-        busy.value = true; slot.status = 'starting'; slot.fault = ''; slot.events = []; slot.processed = 0;
-        if (slot.videoEl) { slot.videoEl.pause(); try { slot.videoEl.currentTime = 0; } catch {} slot.videoEl = null; }
+      async function loadSlot(slot) {
+        if (!slot.runId) return;
         try {
-          if (!await refresh()) throw new Error(error.value || '无法读取推理服务状态');
-          if (serverActive.value >= limit.value) throw new Error(`推理服务最多支持 ${limit.value} 路，目前已有 ${serverActive.value} 路运行。`);
-          const source = sourceFor(slot.sourceId);
-          if (!source) throw new Error('请选择已登记的网络视频源');
-          const created = await api('/api/streams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: source.name || `通道 ${slot.index}`, source_id: source.id, scenarios: [...scenarios.value], describe: describe.value, send_frames: false }) });
-          slot.id = created.id; slot.previewing = true; serverActive.value++;
-          const url = new URL(created.ws_path, location.href);
-          if (url.origin !== location.origin) throw new Error('拒绝连接非同源推理服务');
-          url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const socket = new WebSocket(url); slot.socket = socket; socket.binaryType = 'arraybuffer'; slot.status = 'connecting';
-          socket.onopen = () => { if (slot.id === created.id) slot.status = 'warming'; };
-          socket.onmessage = event => receive(slot, created.id, event.data);
-          socket.onerror = () => { if (slot.id === created.id) { slot.fault = 'WebSocket 连接异常'; stop(slot, true); } };
-          socket.onclose = () => { if (slot.id === created.id) { slot.fault = '推理连接已断开'; stop(slot, true); } };
-        } catch (e) { slot.fault = e.message; if (slot.id) stop(slot, true); else { slot.previewing = false; slot.status = 'error'; } }
-        finally { busy.value = false; }
+          const detail = await api(`/api/tasks/${encodeURIComponent(slot.runId)}`);
+          if (!alive || slot.runId !== detail.task?.id) return;
+          slot.task = detail.task;
+          slot.events = Array.isArray(detail.events) ? detail.events : [];
+          slot.vlmLog = Array.isArray(detail.vlm_log) ? detail.vlm_log.slice().reverse() : [];
+          const eventIds = new Set(slot.events.map(event => Number(event.id)));
+          const sourceId = slot.task.source_id || slot.sourceId;
+          const alertData = sourceId ? await api(`/api/alerts?source_id=${encodeURIComponent(sourceId)}&limit=200`) : { items: [] };
+          if (alive && slot.runId === detail.task.id) slot.alerts = (alertData.items || []).filter(alert => eventIds.has(Number(alert.event_id)));
+          slot.error = '';
+        } catch (e) {
+          if (!alive) return;
+          if (/404|不存在/.test(e.message)) { slot.runId = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = []; saveSlots(); }
+          else slot.error = e.message;
+        }
+      }
+      async function pollSlots() {
+        if (polling || !alive) return;
+        polling = true;
+        try { await Promise.all(slots.filter(slot => slot.runId).map(loadSlot)); }
+        finally { polling = false; }
+      }
+      function selectChanged() { saveSlots(); }
+      async function start(slot, batch = false) {
+        if (!slot.sourceId || !slot.detTaskId || slot.runId || slot.loading || (busy.value && !batch)) return;
+        const source = sourceFor(slot.sourceId);
+        if (!source) { slot.error = '请选择「数据源管理」中已登记的视频源'; return; }
+        slot.loading = true; slot.error = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = [];
+        try {
+          const created = await api('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_id: source.id, det_task_id: slot.detTaskId }) });
+          slot.runId = created.run_id;
+          saveSlots();
+          await loadSlot(slot);
+        } catch (e) { slot.error = e.message; }
+        finally { slot.loading = false; }
       }
       async function startSelected() {
-        const chosen = slots.filter(slot => slot.sourceId && !slot.id);
-        if (!chosen.length) return;
-        if (!await refresh()) return;
-        if (serverActive.value + chosen.length > limit.value) { error.value = `当前推理服务最多支持 ${limit.value} 路，同时运行数已达上限。`; return; }
-        for (const slot of chosen) { if (!alive) break; await start(slot); }
+        const selected = slots.filter(slot => slot.sourceId && !slot.runId);
+        if (!selected.length) return;
+        busy.value = true;
+        try { for (const slot of selected) { if (!alive) break; await start(slot, true); } }
+        finally { busy.value = false; }
       }
-      function stopAll() { slots.forEach(slot => { if (slot.id) stop(slot); }); }
-      onMounted(refresh);
-      onBeforeUnmount(() => { alive = false; stopAll(); slots.forEach(slot => slot.videoEl?.pause()); });
-      return { sources, slots, scenarios, describe, limit, serverActive, scheduler, error, active, busy, phase, refresh, start, startSelected, stop, stopAll, sourceName, sourceIsFile, previewUrl };
+      async function cancel(slot) {
+        if (!slot.runId || !isActive(slot)) return;
+        try {
+          await api(`/api/tasks/${encodeURIComponent(slot.runId)}/cancel`, { method: 'POST' });
+          await loadSlot(slot);
+        } catch (e) { slot.error = e.message; }
+      }
+      function clearSlot(slot) {
+        if (isActive(slot)) return;
+        if (slot.videoEl) { slot.videoEl.pause(); slot.videoEl = null; }
+        slot.runId = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = []; slot.error = '';
+        saveSlots();
+      }
+      function openRun(slot) { if (slot.runId) emit('open-run', slot.runId); }
+      function openAlert() { emit('open-view', 'alerts'); }
+      function openReview() { emit('open-view', 'review'); }
+      function fmtTime(value) {
+        const number = Number(value);
+        if (!Number.isFinite(number)) return '—';
+        const minutes = Math.floor(number / 60), seconds = (number % 60).toFixed(1).padStart(4, '0');
+        return `${minutes}:${seconds}`;
+      }
+      function severityClass(level) { return level ? `sev-${level}` : ''; }
+      function snapshotUrl(name) { return name ? `/snapshots/${encodeURIComponent(name)}` : ''; }
+      onMounted(async () => { await loadResources(); timer = setInterval(pollSlots, 2500); });
+      onBeforeUnmount(() => { alive = false; if (timer) clearInterval(timer); slots.forEach(slot => slot.videoEl?.pause()); });
+      return { sources, detTasks, config, slots, activeCount, busy, error, sourceFor, taskFor, sourceName, isFile, isActive, statusName, sourcePreview, selectChanged, loadResources, start, startSelected, cancel, clearSlot, openRun, openAlert, openReview, fmtTime, severityClass, snapshotUrl };
     },
     template: `
       <section class="multi-page">
-        <header class="multi-heading"><div><div class="multi-kicker">EDGE VIDEO INFERENCE · MULTI CHANNEL</div><h1>多路视频推理</h1><p>选择已登记的网络摄像头或上传录像，同时运行多个推理通道。</p></div><div class="multi-capacity"><strong>{{ serverActive }} / {{ limit }}</strong><span>运行通道</span><button type="button" @click="refresh">刷新状态</button></div></header>
-        <div class="multi-note"><b>推理能力说明</b><span>视频预览独立连续播放，检测结果帧只在后台处理，不会逐帧替换预览画面。当前检测模型为可见刀具、疑似打斗；通道上限由服务端 MAX_STREAMS 决定，输出仅作候选线索。</span></div>
-        <section class="multi-panel"><div class="multi-panel-title"><div><h2>通道配置</h2><p>视频源来自「数据源管理」中已登记的网络流或上传录像；本地录像由服务端解码并逐帧推理。</p></div><div class="multi-panel-actions"><button type="button" @click="refresh">刷新数据源列表</button><button type="button" class="multi-primary" :disabled="busy || !slots.some(s => s.sourceId && !s.id)" @click="startSelected">启动已选择通道</button></div></div>
-          <div class="multi-settings"><span>检测场景</span><label><input v-model="scenarios" type="checkbox" value="knife"> 可见刀具</label><label><input v-model="scenarios" type="checkbox" value="fight"> 疑似打斗</label><label class="multi-describe"><input v-model="describe" type="checkbox"> 生成事件解释</label></div>
+        <header class="multi-heading"><div><div class="multi-kicker">MULTI SOURCE · SHARED RUN PIPELINE</div><h1>多路视频推理</h1><p>各通道通过「运行记录」同一任务接口执行，结果同步进入运行记录、事件复核和告警中心。</p></div><div class="multi-capacity"><strong>{{ activeCount }} / 3</strong><span>运行通道</span><button type="button" @click="loadResources">刷新数据源与任务</button></div></header>
+        <div class="multi-note"><b>统一检测链路</b><span>各路都调用运行记录使用的同一任务执行器：按所选算法任务执行小模型筛查、大模型复判或场景描述，并按同一规则写入事件和告警。</span></div>
+        <section class="multi-panel"><div class="multi-panel-title"><div><h2>通道配置</h2><p>视频源来自「数据源管理」；每路独立选择算法任务，可单独启动或停止。</p></div><div class="multi-panel-actions"><button type="button" @click="loadResources">刷新数据源</button><button type="button" class="multi-primary" :disabled="busy || !slots.some(s => s.sourceId && !s.runId)" @click="startSelected">启动已选择通道</button></div></div>
           <div v-if="error" class="multi-error" role="alert">{{ error }}</div>
-          <div class="multi-slots"><div v-for="slot in slots" :key="slot.index" class="multi-slot-config"><b>通道 {{ String(slot.index).padStart(2,'0') }}</b><select v-model="slot.sourceId" :disabled="!!slot.id"><option value="">选择「数据源管理」中的视频源</option><option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }} · {{ source.kind === 'file' ? '本地录像' : source.kind }}</option></select><button v-if="!slot.id" type="button" @click="start(slot)" :disabled="busy || !slot.sourceId || !scenarios.length">启动</button><button v-else type="button" class="multi-stop" @click="stop(slot)">停止</button></div></div>
-          <p v-if="!sources.length" class="multi-empty">当前没有可用视频源。请先到「数据源管理」添加网络视频流或上传录像，再刷新列表。</p>
+          <div class="multi-slots"><div v-for="slot in slots" :key="slot.index" class="multi-slot-config"><b>通道 {{ String(slot.index).padStart(2,'0') }}</b><select v-model="slot.sourceId" :disabled="!!slot.runId" @change="selectChanged"><option value="">选择数据源</option><option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }} · {{ source.kind === 'file' ? '本地录像' : source.kind }}</option></select><select v-model="slot.detTaskId" :disabled="!!slot.runId" @change="selectChanged"><option v-for="task in detTasks" :key="task.id" :value="task.id">{{ task.name }}</option></select><button v-if="!slot.runId" type="button" @click="start(slot)" :disabled="busy || slot.loading || !slot.sourceId || !slot.detTaskId">启动</button><button v-else-if="isActive(slot)" type="button" class="multi-stop" @click="cancel(slot)">停止分析</button><button v-else type="button" @click="clearSlot(slot)">清除通道</button></div></div>
+          <p v-if="!sources.length" class="multi-empty">没有可用视频源。请先到「数据源管理」添加网络流或上传录像，再刷新列表。</p>
+          <p v-if="!detTasks.length" class="multi-empty">没有已启用的检测任务，请先到「智能体库」启用任务。</p>
         </section>
-        <div class="multi-wall-title"><h2>实时视频预览</h2><span>摄像头连续预览 · 本地录像原生播放 · 推理任务后台运行</span></div>
-        <div class="multi-wall"><article v-for="slot in slots" :key="slot.index" class="multi-card"><header><div><b>{{ sourceName(slot.sourceId) || ('通道 ' + String(slot.index).padStart(2,'0')) }}</b><small>CH {{ String(slot.index).padStart(2,'0') }}</small></div><span class="multi-status" :data-status="slot.status">{{ phase(slot.status) }}</span></header><div class="multi-screen"><video v-if="slot.previewing && sourceIsFile(slot.sourceId)" :ref="el => slot.videoEl = el" :src="previewUrl(slot.sourceId)" controls muted playsinline preload="auto"></video><img v-else-if="slot.previewing" :src="previewUrl(slot.sourceId)" :alt="sourceName(slot.sourceId) + ' 实时预览'" /><div v-else><i>◉</i><b>{{ slot.sourceId ? '启动通道后播放视频' : '通道未选择视频源' }}</b><span>{{ slot.sourceId ? '视频预览与推理将在启动后同时开始' : '从数据源管理选择视频源' }}</span></div><span v-if="slot.id" class="multi-live">LIVE</span></div><footer><span>推理帧 <b>{{ slot.processed }}</b></span><span>处理速率 <b>{{ Number(slot.metrics.processing_fps || 0).toFixed(1) }} FPS</b></span><span>单帧 <b>{{ Math.round(slot.metrics.processing_ms || 0) }} ms</b></span></footer><p v-if="slot.fault" class="multi-error">{{ slot.fault }}</p><div class="multi-events"><div class="multi-events-head">候选事件 <span>{{ slot.events.length }}</span></div><div v-if="!slot.events.length" class="multi-no-event">暂无候选事件</div><div v-for="event in slot.events.slice(0,3)" :key="event.id" class="multi-event"><b>{{ event.kind === 'knife' ? '可见刀具候选' : event.kind === 'fight' ? '疑似打斗候选' : event.kind || '待复核候选' }}</b><p>{{ event.description || event.error || '事件已记录，等待人工复核' }}</p></div></div></article></div>
-        <div v-if="scheduler" class="multi-runtime">GPU 调度状态：{{ JSON.stringify(scheduler) }}</div>
+        <div class="multi-wall-title"><h2>多路运行状态</h2><span>运行中 {{ activeCount }} 路 · MAX_CONCURRENT_ANALYSIS={{ config.max_concurrent_analysis || 1 }}；网络流会持续占用并发槽位，槽位不足时其余通道排队</span></div>
+        <div class="multi-wall"><article v-for="slot in slots" :key="slot.index" class="multi-card" :class="severityClass(slot.events[0]?.severity)">
+          <header><div><b>{{ sourceName(slot.sourceId) || ('通道 ' + String(slot.index).padStart(2,'0')) }}</b><small>CH {{ String(slot.index).padStart(2,'0') }}</small></div><span class="multi-status" :data-status="slot.task?.status || (slot.loading ? 'pending' : 'idle')">{{ slot.loading ? '创建任务' : statusName(slot.task?.status) }}</span></header>
+          <div class="multi-screen"><video v-if="slot.runId && isFile(slot.sourceId)" :ref="el => slot.videoEl = el" :src="sourcePreview(slot.sourceId)" autoplay controls muted playsinline preload="auto"></video><img v-else-if="slot.runId" :src="sourcePreview(slot.sourceId)" :alt="sourceName(slot.sourceId) + ' 实时预览'" /><div v-else><i>◉</i><b>{{ slot.sourceId ? '启动分析后播放视频' : '通道未选择数据源' }}</b><span>{{ slot.sourceId ? '视频预览与运行记录任务同步启动' : '从数据源管理选择视频源' }}</span></div><span v-if="isActive(slot)" class="multi-live">ANALYZING</span></div>
+          <div v-if="slot.task" class="multi-run-meta"><span>运行任务 <code>{{ slot.runId }}</code></span><span>{{ taskFor(slot.detTaskId)?.name || slot.task.det_task_id }}</span><el-progress v-if="slot.task.progress > 0" :percentage="slot.task.progress" :status="slot.task.status === 'completed' ? 'success' : undefined" :stroke-width="7" /></div>
+          <div v-if="slot.task" class="multi-metrics"><div><b>{{ slot.task.sampled_frames || 0 }}</b><span>抽帧</span></div><div><b>{{ slot.task.edge_checked_frames ?? slot.task.yolo_checked_frames ?? 0 }}</b><span>小模型检查</span></div><div><b>{{ slot.task.vlm_checked_frames || 0 }}</b><span>大模型调用</span></div><div><b>{{ slot.events.length }}</b><span>事件</span></div><div><b>{{ slot.alerts.length }}</b><span>告警</span></div></div>
+          <section v-if="slot.task && slot.task.det_task_id === 'safety-stream'" class="multi-stage"><div class="multi-stage-head"><b>场景描述</b><span :data-state="slot.task.scene_description_status || 'idle'">{{ slot.task.scene_description_status === 'ready' ? '已生成' : slot.task.scene_description_status === 'running' ? '分析中' : slot.task.scene_description_status === 'disabled' ? '未启用' : slot.task.scene_description_status === 'failed' ? '失败' : '等待结果' }}</span></div><p>{{ slot.task.scene_description || (slot.task.scene_description_status === 'disabled' ? '大模型未启用。' : slot.task.scene_description_status === 'failed' ? (slot.task.error || '场景描述失败') : '等待场景分析结果') }}</p></section>
+          <section v-if="slot.task" class="multi-stage multi-vlm"><div class="multi-stage-head"><b>视觉大模型</b><span :data-state="slot.task.last_vlm_status || 'idle'">{{ slot.task.last_vlm_status === 'called' ? '已调用' : slot.task.last_vlm_status === 'error' ? '调用异常' : slot.task.last_vlm_status === 'disabled' ? '未启用' : slot.task.last_vlm_status === 'skipped' ? '本轮跳过' : '等待结果' }}</span></div><p>{{ slot.task.last_vlm_output || '等待大模型输出' }}</p><small v-if="slot.task.last_vlm_at">{{ slot.task.last_vlm_event_type }} · {{ slot.task.last_vlm_confidence || '—' }} · {{ slot.task.last_vlm_at }}</small></section>
+          <section v-if="slot.events.length" class="multi-run-events"><div class="multi-events-head">事件与证据 <span>{{ slot.events.length }}</span></div><div v-for="event in slot.events.slice(-3).reverse()" :key="event.id" class="multi-run-event"><img v-if="event.snapshot_path" :src="snapshotUrl(event.snapshot_path)" :alt="event.event_type + ' 证据截图'" loading="lazy"><div><b>{{ event.event_type }} <em v-if="event.severity">{{ event.severity }}</em></b><small>{{ fmtTime(event.timestamp_sec) }} · 置信度 {{ event.confidence || '—' }}</small><p>{{ event.description || '暂无说明' }}</p></div></div></section>
+          <section v-if="slot.alerts.length" class="multi-alerts"><div class="multi-events-head">已触发告警 <span>{{ slot.alerts.length }}</span></div><div v-for="alert in slot.alerts.slice(0,3)" :key="alert.id" class="multi-alert"><b>{{ alert.severity }} · {{ alert.event_type || alert.title }}</b><span>{{ alert.title }}</span></div></section>
+          <p v-if="slot.error" class="multi-error">{{ slot.error }}</p>
+          <footer v-if="slot.runId" class="multi-card-actions"><button type="button" @click="openRun(slot)">在运行记录查看完整详情</button><button type="button" @click="openReview">事件复核</button><button type="button" @click="openAlert">告警中心</button></footer>
+        </article></div>
       </section>`
   });
 })();
