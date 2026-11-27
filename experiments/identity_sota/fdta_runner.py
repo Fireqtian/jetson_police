@@ -43,7 +43,8 @@ def main():
     parser.add_argument('--config', default='dancetrack')
     parser.add_argument('--attention', choices=('reference', 'compiled'), default='reference')
     parser.add_argument('--max-frames', type=int, default=0)
-    parser.add_argument('--miss-tolerance', type=int)
+    parser.add_argument('--miss-tolerance', type=int, help='Explicit processed-frame override')
+    parser.add_argument('--lost-seconds', type=float, default=1.0)
     parser.add_argument('--tracks-only', action='store_true')
     parser.add_argument('--reset-on-cut', action='store_true')
     parser.add_argument('--sample-fps', type=float, default=8)
@@ -86,14 +87,14 @@ def main():
     if not capture.isOpened():
         raise RuntimeError('Cannot open input video')
     fps = capture.get(cv2.CAP_PROP_FPS)
-    if fps <= 0 or args.sample_fps <= 0:
-        raise RuntimeError('Invalid source or sample frame rate')
-    output_fps = min(fps, args.sample_fps)
+    sys.path.insert(0, str(PROJECT))
+    from identity_time import effective_fps, duration_frames
+    output_fps = effective_fps(fps, args.sample_fps)
     width,height = int(capture.get(3)),int(capture.get(4))
     def make_tracker():
         return RuntimeTracker(model, (height,width),
             use_sigmoid=config['USE_FOCAL_LOSS'], assignment_protocol=config['ASSIGNMENT_PROTOCOL'],
-            miss_tolerance=args.miss_tolerance if args.miss_tolerance is not None else config['MISS_TOLERANCE'],
+            miss_tolerance=args.miss_tolerance if args.miss_tolerance is not None else duration_frames(args.lost_seconds, output_fps),
             det_thresh=config['DET_THRESH'],newborn_thresh=config['NEWBORN_THRESH'],id_thresh=config['ID_THRESH'],
             area_thresh=config['AREA_THRESH'],only_detr=False,dtype=torch.float32)
     tracker = make_tracker()
@@ -142,7 +143,8 @@ def main():
         capture.release()
     summary={'model':'FDTA','frames':count,'fps':output_fps,'unique_ids':len(unique),'seconds':time.monotonic()-began,
              'mean_frame_seconds':float(np.mean(latencies)) if latencies else None,
-             'attention':args.attention,'miss_tolerance':tracker.miss_tolerance,'config':config,
+             'attention':args.attention,'requested_fps':args.sample_fps,'source_fps':fps,
+             'lost_seconds':tracker.miss_tolerance/output_fps,'miss_tolerance':tracker.miss_tolerance,'config':config,
              'note':'Identity count is not identity accuracy; compare with annotated occlusion episodes.'}
     (args.output/'summary.json').write_text(json.dumps(summary,indent=2))
     print(json.dumps(summary),flush=True)

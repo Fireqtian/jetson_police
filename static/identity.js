@@ -8,17 +8,17 @@
       const deletingId = ref('');
       const error = ref(''), capability = ref(null), uploadProgress = ref(0), video = ref(null), person = ref(null);
       const cleanupBusy = ref(false), cleanupForm = reactive({ min_observations: 5, excluded_ids: [] });
-      const form = reactive({ tracking_model: 'legacy', reid_model: 'x1_0', describe: false });
+      const form = reactive({ tracking_model: 'legacy', reid_model: 'x1_0', describe: false, sample_fps: 8, refine_identity: false });
       const modelNames = { legacy: 'BoT-SORT + OSNet（原版）', fdta: 'FDTA', camel: 'CAMELTrack + KPR' };
       const modelName = job => modelNames[job?.options?.tracking_model || 'legacy'] || '未知模型';
       const canRun = computed(() => capability.value?.tracking_models?.[form.tracking_model]?.available &&
         (form.tracking_model !== 'legacy' || capability.value?.reid_available?.[form.reid_model]));
       const modelHint = computed(() => ({
-        fdta: '按固定采样率分析录像。',
-        camel: '按固定采样率分析录像。',
+        fdta: '按所选帧率分析录像。',
+        camel: '按所选帧率分析录像。',
         legacy: '使用 OSNet 外观特征辅助人物跟踪。'
       })[form.tracking_model]);
-      const stageNames = { uploading: '上传录像', queued: '排队等待', loading: '加载人物模型', cleaning: '清理人物编号', tracking: '检测与初步跟踪', linking: '整理身份与时间线', rendering: '渲染最终编号', encoding: '生成结果视频', describing: '按人物生成行为解释', finalizing: '整理结果', completed: '已完成', cancelling: '正在取消', cancelled: '已取消', stopped: '已停止' };
+      const stageNames = { uploading: '上传录像', queued: '排队等待', loading: '加载人物模型', reid: '提取清晰外观证据', refining: '复核人物身份', cleaning: '清理人物编号', tracking: '检测与初步跟踪', linking: '整理身份与时间线', rendering: '渲染最终编号', encoding: '生成结果视频', describing: '按人物生成行为解释', finalizing: '整理结果', completed: '已完成', cancelling: '正在取消', cancelled: '已取消', stopped: '已停止' };
       const statusNames = { pending: '排队中', uploading: '上传中', processing: '分析中', completed: '已完成', failed: '失败', cancelled: '已取消', cancelling: '取消中', interrupted: '服务中断' };
       const result = computed(() => selected.value?.result);
       const cleanupRemoved = computed(() => (result.value?.persons || []).filter(item => cleanupForm.excluded_ids.includes(item.id)).map(item => item.id));
@@ -68,7 +68,7 @@
         const body = new FormData();
         if (sourceTask.value) body.append('source_task_id', sourceTask.value.id);
         else body.append('file', file.value);
-        Object.entries(form).forEach(([key, value]) => body.append(key, String(value)));
+        Object.entries(form).forEach(([key, value]) => body.append(key, String(key === 'refine_identity' && form.tracking_model === 'legacy' ? false : value)));
         try {
           const data = await new Promise((resolve, reject) => {
             xhr = new XMLHttpRequest(); xhr.open('POST', '/api/identity/jobs'); xhr.responseType = 'json';
@@ -144,6 +144,8 @@
           <h3>选择录像</h3><p>编号仅在当前录像内有效。遮挡、相似衣着或画面切换可能产生新编号；不确定的关联保留供复核。</p>
           <div class="identity-controls"><input aria-label="人物分析录像" type="file" accept="video/*,.mkv,.avi,.ts" @change="choose" :disabled="loading"><span v-if="sourceTask">已选择运行记录录像：{{ sourceTask.filename }}</span>
             <label>跟踪模型 <select v-model="form.tracking_model" :disabled="loading"><option value="fdta" :disabled="!capability?.tracking_models?.fdta.available">FDTA</option><option value="camel" :disabled="!capability?.tracking_models?.camel.available">CAMELTrack + KPR</option><option value="legacy" :disabled="!capability?.tracking_models?.legacy.available">BoT-SORT + OSNet（原版）</option></select></label>
+            <label>检测帧率 <select v-model.number="form.sample_fps" :disabled="loading"><option :value="8">8 FPS</option><option :value="15">15 FPS</option><option :value="30">30 FPS</option><option :value="0">原视频帧率</option></select></label>
+            <label v-if="form.tracking_model!=='legacy'"><input type="checkbox" v-model="form.refine_identity" :disabled="loading || !capability?.refinement_available"> 离线身份复核（KPR，实验）</label>
             <label v-if="form.tracking_model==='legacy'">外观模型 <select v-model="form.reid_model" :disabled="loading"><option value="x0_5" :disabled="!capability?.reid_available.x0_5">OSNet 轻量版</option><option value="x1_0" :disabled="!capability?.reid_available.x1_0">OSNet 标准版</option></select></label>
             <label><input type="checkbox" v-model="form.describe" :disabled="loading"> 生成人物行为解释</label>
             <button class="identity-primary" @click="start" :disabled="(!file && !sourceTask) || loading || !canRun">{{ loading ? (sourceTask ? '准备录像…' : '上传 '+uploadProgress+'%') : '开始分析' }}</button>
@@ -166,6 +168,9 @@
               <template v-if="result">
                 <p v-if="result.cleanup">清理版：已排除 {{ result.cleanup.removed_ids.length }} 个编号。<button @click="select(result.cleanup.source_job_id)">查看清理前结果</button></p>
                 <p>最终 {{ result.persons.length }} 个人物编号 · {{ result.tracklets }} 段可见轨迹<span v-if="(result.tracking_model || 'legacy')==='legacy'"> · {{ result.links.length }} 次身份关联</span></p>
+                <p v-if="result.refinement">离线复核：{{ result.refinement.accepted_links }} 次轨迹续接，{{ result.refinement.appearance_splits }} 处外观变化分段，{{ result.refinement.uncertain_links }} 处关联歧义。<a :href="url('raw-tracks.jsonl')" download>原始轨迹</a> · <a :href="url('refinement.json')" download>复核记录</a></p>
+                <p v-if="result.sampling">本次采样：{{ result.sampling.effective_fps.toFixed(2) }} FPS；原视频：{{ result.sampling.source_fps.toFixed(2) }} FPS。</p>
+                <details v-if="result.refinement?.review_spans?.length"><summary>遮挡复核时段（{{ result.refinement.review_spans.length }} 段）</summary><p>这些时段人体框重叠较多，外观证据可能不足，请查看视频确认身份。</p><p v-for="(span,index) in result.refinement.review_spans" :key="index"><button @click="seek(span.start)">{{ seconds(span.start) }}–{{ seconds(span.end) }}</button> 原始编号 {{ span.native_ids.join(' / ') }}</p></details>
                 <video ref="video" :key="selectedId" controls preload="metadata" class="identity-video" :src="url('annotated.mp4')"></video>
                 <p v-if="(result.tracking_model || 'legacy')==='legacy'">黄框 ID? 表示该观测暂时无法可靠绑定。结果视频不含音频。</p>
                 <p v-else>结果视频不含音频。短暂出现的编号可能为误检，请结合视频复核。</p>

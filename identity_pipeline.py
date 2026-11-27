@@ -144,7 +144,8 @@ def analyze(source, directory, options, update, cancelled=lambda: False, detecto
     if not math.isfinite(fps) or not 0 < fps <= 240:
         capture.release()
         raise ValueError('录像帧率无效')
-    sample_fps = min(fps, options['sample_fps'])
+    from identity_time import effective_fps
+    sample_fps = effective_fps(fps, options.get('sample_fps', 8))
     width, height = int(capture.get(3)), int(capture.get(4))
     collector = Collector()
     tracker = None

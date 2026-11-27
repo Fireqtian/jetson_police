@@ -108,6 +108,8 @@ def main():
     parser.add_argument('--tracks-only',action='store_true')
     parser.add_argument('--reset-on-cut',action='store_true')
     parser.add_argument('--sample-fps',type=float,default=8)
+    parser.add_argument('--lost-seconds',type=float,default=5.0)
+    parser.add_argument('--gallery-seconds',type=float,default=50/30)
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     if (args.output/'tracks.jsonl').exists():raise FileExistsError('Use a new output directory')
@@ -121,18 +123,20 @@ def main():
     hparams=OmegaConf.create(saved['hyper_parameters'])
     hparams['_target_']='cameltrack.CAMEL'
     hparams.sim_threshold=.5  # Official global checkpoint inference config.
+    cap=cv2.VideoCapture(str(args.video))
+    if not cap.isOpened():raise RuntimeError('Cannot open video')
+    fps=cap.get(cv2.CAP_PROP_FPS);width=int(cap.get(3));height=int(cap.get(4))
+    sys.path.insert(0,str(ROOT.parents[1]))
+    from identity_time import effective_fps,duration_frames
+    output_fps=effective_fps(fps,args.sample_fps)
     tracker=CAMELTrack(CAMEL=hparams,device='cuda',min_det_conf=.4,min_init_det_conf=.6,
-                      min_num_hits=0,max_wo_hits=150,max_track_gallery_size=50)
+                      min_num_hits=0,max_wo_hits=duration_frames(args.lost_seconds,output_fps),
+                      max_track_gallery_size=duration_frames(args.gallery_seconds,output_fps))
     tracker.CAMEL.load_state_dict(saved['state_dict'],strict=True)
     tracker.reset()
     del saved
     print(json.dumps({'stage':'camel_ready','parameters':sum(p.numel() for p in tracker.CAMEL.parameters()),
                       'input_columns':tracker.input_columns}),flush=True)
-    cap=cv2.VideoCapture(str(args.video))
-    if not cap.isOpened():raise RuntimeError('Cannot open video')
-    fps=cap.get(cv2.CAP_PROP_FPS);width=int(cap.get(3));height=int(cap.get(4))
-    if fps<=0 or args.sample_fps<=0:raise RuntimeError('Invalid source or sample frame rate')
-    output_fps=min(fps,args.sample_fps)
     scale=min(1.,1280/max(width,height));size=(int(width*scale)//2*2,int(height*scale)//2*2)
     writer=None if args.tracks_only else cv2.VideoWriter(str(args.output/'annotated.avi'),cv2.VideoWriter_fourcc(*'MJPG'),output_fps,size)
     if writer is not None and not writer.isOpened():raise RuntimeError('Cannot write video')
@@ -192,7 +196,8 @@ def main():
         if writer is not None:writer.release()
     summary={'model':'CAMELTrack + KPR + YOLO11x-pose','frames':count,'fps':output_fps,'unique_ids':len(ids),
              'seconds':time.monotonic()-began,'mean_frame_seconds':float(np.mean(latencies)),
-             'imgsz':args.imgsz,'sim_threshold':.5,'note':'Raw outputs; no old split/relink/overlap filters.'}
+             'imgsz':args.imgsz,'requested_fps':args.sample_fps,'source_fps':fps,
+             'lost_seconds':args.lost_seconds,'gallery_seconds':args.gallery_seconds,'sim_threshold':.5,'note':'Raw outputs; no old split/relink/overlap filters.'}
     (args.output/'summary.json').write_text(json.dumps(summary,indent=2))
     print(json.dumps(summary),flush=True)
 

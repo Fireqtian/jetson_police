@@ -179,12 +179,14 @@ def status():
     from identity_backends import MODEL_NAMES, native_available
     available = {'legacy': scipy_ready and ffmpeg_ready and any(models.values()),
                  **{key: ffmpeg_ready and scipy_ready and native_available(key) for key in ('fdta', 'camel')}}
-    tracking_models = {key: {'name': name, 'available': available[key], 'full_fps': key != 'legacy'}
+    tracking_models = {key: {'name': name, 'available': available[key], 'full_fps': True}
                        for key, name in MODEL_NAMES.items()}
     default_model = next((key for key in ('legacy', 'fdta', 'camel') if available[key]), 'legacy')
     return {'reid_available': models, 'ready': any(available.values()),
             'tracking_models': tracking_models, 'default_tracking_model': default_model,
             'max_upload_mb': config.MAX_UPLOAD_SIZE // (1024 * 1024), 'queue_capacity': 4,
+            'refinement_available': ffmpeg_ready and native_available('camel'),
+            'sample_fps_options': [8, 15, 30, 0],
             'requirements': {'association': scipy_ready, 'video_encoder': ffmpeg_ready}}
 
 
@@ -205,12 +207,16 @@ def jobs():
 @router.post('/jobs')
 async def create(request: Request, file: UploadFile | None = File(None), source_task_id: str | None = Form(None),
                  sample_fps: int = Form(8), reid_model: str = Form('x1_0'),
-                 describe: bool = Form(False), tracking_model: str = Form('legacy')):
+                 describe: bool = Form(False), tracking_model: str = Form('legacy'),
+                 refine_identity: bool = Form(False)):
     from identity_backends import MODEL_NAMES
-    sample_fps = 8
+    if not 0 <= sample_fps <= 240:
+        raise HTTPException(422, '检测帧率须为 0–240；0 表示原视频帧率')
+    if refine_identity and tracking_model == 'legacy':
+        raise HTTPException(422, '离线身份复核适用于 FDTA 或 CAMELTrack')
     if tracking_model not in MODEL_NAMES:
         raise HTTPException(422, '请选择支持的跟踪模型')
-    if tracking_model == 'legacy' and (reid_model not in ('x0_5', 'x1_0') or not 5 <= sample_fps <= 30):
+    if tracking_model == 'legacy' and reid_model not in ('x0_5', 'x1_0'):
         raise HTTPException(422, '请选择支持的外观模型和检测采样设置')
     source_task_id = (source_task_id or '').strip() or None
     if (file is None) == (source_task_id is None):
@@ -246,6 +252,8 @@ async def create(request: Request, file: UploadFile | None = File(None), source_
     availability = status()
     supported = availability.get('tracking_models', {}).get(tracking_model, {}).get('available',
                      tracking_model == 'legacy' and availability['ready'])
+    if refine_identity and not availability.get('refinement_available', False):
+        raise HTTPException(503, 'KPR 复核模型或依赖尚未准备完成')
     if not supported or (tracking_model == 'legacy' and not availability['reid_available'][reid_model]):
         raise HTTPException(503, '人物分析模型或依赖尚未准备完成')
     jobs_manager = manager()
@@ -258,9 +266,10 @@ async def create(request: Request, file: UploadFile | None = File(None), source_
         created = True
         if shutil.disk_usage(root_dir()).free < 2 * config.MAX_UPLOAD_SIZE + 1024**3:
             raise HTTPException(507, '磁盘空间不足，请先清理历史录像')
-        options = {'tracking_model': tracking_model, 'describe': describe}
+        options = {'tracking_model': tracking_model, 'describe': describe, 'sample_fps': sample_fps,
+                   'refine_identity': refine_identity}
         if tracking_model == 'legacy':
-            options.update(sample_fps=sample_fps, reid_model=reid_model)
+            options.update(reid_model=reid_model)
         jobs_manager.update(directory, id=directory.name, filename=filename,
                             input='input' + extension, status='uploading', stage='uploading', progress=0,
                             created_at=datetime.now().isoformat(timespec='seconds'), options=options,
@@ -374,7 +383,7 @@ def artifact(job_id: str, name: str):
     directory = checked_job(job_id)
     if read_job(directory)['status'] != 'completed':
         raise HTTPException(409, '任务尚未完成')
-    if not (name in {'annotated.mp4', 'result.json', 'tracks.jsonl', 'timeline.csv', 'features.npz'}
+    if not (name in {'annotated.mp4', 'result.json', 'tracks.jsonl', 'timeline.csv', 'features.npz', 'raw-tracks.jsonl', 'refinement.json'}
             or re.fullmatch(r'(?:evidence|crop)-P\d{3,}-[0-2]\.jpg', name)):
         raise HTTPException(404, '结果文件不存在')
     path = directory / name

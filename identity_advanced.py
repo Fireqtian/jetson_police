@@ -44,13 +44,14 @@ def import_native_tracks(path, directory, expected_frames, cancelled):
     people = []
     mapping = {}
     processed = shots = 0
+    previous_frame = -1
+    last_seen = {}
     with path.open(encoding='utf-8') as source, (directory / 'observations.jsonl').open('w', encoding='utf-8') as output:
         for line in source:
             check_cancel(cancelled)
             row = json.loads(line)
             if processed and row['frame'] <= previous_frame:
                 raise ValueError('模型输出帧顺序错误')
-            previous_frame = row['frame']
             previous_frame = row['frame']
             shot = int(row.get('shot', 1)); shots = max(shots, shot)
             points = []; seen = set()
@@ -76,11 +77,13 @@ def import_native_tracks(path, directory, expected_frames, cancelled):
                 point = {'frame': row['frame'], 'time': round(row['time'], 6),
                          'box': box.tolist(), 'score': score, 'native_id': native, 'shot': shot}
                 previous = active.get(key)
-                if previous is None or previous.points[-1]['frame'] != processed-1:
+                if previous is None or last_seen.get(key) != processed-1:
                     previous = NativeSegment(len(segments)+1, shot, [])
                     segments.append(previous); active[key] = previous
                     mapping[previous.key] = person['id']; person['tracklets'].append(previous.key)
                 previous.points.append(point); person['all_points'].append(point)
+                last_seen[key] = processed
+                point['source_native_id'] = raw.get('source_native_id', native)
                 points.append({**point, 'tracklet': previous.key})
             output.write(json.dumps({'frame': row['frame'], 'time': round(row['time'], 6), 'points': points})+'\n')
             processed += 1
@@ -90,6 +93,7 @@ def import_native_tracks(path, directory, expected_frames, cancelled):
         observations = person.pop('all_points')
         person.update(start=observations[0]['time'], end=observations[-1]['time'],
                       observations=len(observations), weak_track=len(observations)<3,
+                      source_native_ids=sorted({p['source_native_id'] for p in observations}),
                       intervals=[{'start': segments[k-1].start, 'end': segments[k-1].end, 'tracklet': k}
                                  for k in person['tracklets']],
                       evidence_points=[observations[i] for i in sorted(set(np.linspace(
@@ -99,12 +103,51 @@ def import_native_tracks(path, directory, expected_frames, cancelled):
 
 def stop_process(process):
     if process.poll() is None:
-        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            process.wait(); return
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            try:os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:pass
             process.wait()
+
+
+def run_refinement(source, directory, update, cancelled):
+    root = advanced_root()
+    project = Path(__file__).resolve().parent
+    env = os.environ.copy()
+    env.update(PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='4',
+               HF_HUB_OFFLINE='1', WANDB_MODE='disabled',
+               IDENTITY_MODEL_DIR=str(Path(os.getenv('IDENTITY_MODEL_DIR', project/'models/identity'))),
+               PYTHONPATH=os.pathsep.join([str(project), str(root/'deps'), env.get('PYTHONPATH','')]))
+    command = [sys.executable, '-u', str(root/'kpr_refine.py'), str(source),
+               '--tracks', str(directory/'raw-tracks.jsonl'), '--output', str(directory/'refined-tracks.jsonl'),
+               '--features', str(directory/'kpr-features.npz')]
+    log_path = directory/'refinement.log'
+    with log_path.open('wb') as log:
+        process = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=log, start_new_session=True)
+        try:
+            pending = ''
+            with log_path.open(encoding='utf-8', errors='replace') as reader:
+                while True:
+                    check_cancel(cancelled)
+                    pending += reader.read()
+                    lines = pending.split('\n'); pending = lines.pop()
+                    for line in lines:
+                        try:value = json.loads(line)
+                        except ValueError:continue
+                        if isinstance(value, dict) and value.get('stage') in ('reid','refining'):
+                            update(stage=value['stage'], progress=61 if value['stage']=='reid' else 63)
+                    if process.poll() is not None:break
+                    time.sleep(.1)
+            if process.returncode:
+                raise RuntimeError('离线外观复核失败：'+log_path.read_text(encoding='utf-8',errors='replace')[-800:])
+        finally:stop_process(process)
+    return json.loads((directory/'refinement.json').read_text(encoding='utf-8'))
 
 
 def run_tracker(model, source, directory, total_frames, update, cancelled, sample_fps):
@@ -177,20 +220,42 @@ def analyze(source, directory, options, update, cancelled):
     finally:
         capture.release()
     check_cancel(cancelled)
+    from identity_time import effective_fps
     sample_fps = options.get('sample_fps', 8)
-    output_fps = min(fps, sample_fps)
+    output_fps = effective_fps(fps, sample_fps)
     total_samples = math.ceil(count * output_fps / fps) if count > 0 else 0
+    model_began = time.monotonic()
     output = run_tracker(model, source, directory, total_samples, update, cancelled, sample_fps)
+    model_seconds = time.monotonic()-model_began
     summary = json.loads((output / 'summary.json').read_text(encoding='utf-8'))
     frames = int(summary['frames'])
     expected = total_samples if count > 0 else frames
-    if count > 0 and frames < expected - max(3, int(sample_fps*.5)):
+    if count > 0 and frames < expected - max(3, int(output_fps*.5)):
         raise RuntimeError(f'录像提前解码结束：{frames}/{expected} 个采样帧')
     update(stage='linking', progress=62)
-    items, mapping, people, processed, shots = import_native_tracks(output/'tracks.jsonl', directory, frames, cancelled)
+    import shutil
+    shutil.copyfile(output/'tracks.jsonl', directory/'raw-tracks.jsonl')
+    refinement = None; refinement_seconds = 0.
+    tracks_path = output/'tracks.jsonl'
+    if options.get('refine_identity', False):
+        refinement_began = time.monotonic()
+        refinement = run_refinement(source, directory, update, cancelled)
+        refinement_seconds = time.monotonic()-refinement_began
+        tracks_path = directory/'refined-tracks.jsonl'
+    items, mapping, people, processed, shots = import_native_tracks(tracks_path, directory, frames, cancelled)
     weak = sum(p['weak_track'] for p in people)
     warnings = [f'{weak} 个人物编号仅有 1–2 次观测，可能为瞬时误检，请结合视频复核。'] if weak else []
-    return finalize(source, directory, options, update, cancelled,
+    result = finalize(source, directory, options, update, cancelled,
                     fps=fps, frame_index=count, width=width, height=height, sample_fps=output_fps,
                     processed=processed, shot=shots, items=items, mapping=mapping, people=people,
                     decisions=[], uncertain=[], unassigned=0, began=began, warnings=warnings)
+    result['sampling'] = {'requested_fps':sample_fps, 'effective_fps':output_fps, 'source_fps':fps}
+    result['timings'] = {'model_seconds':round(model_seconds,3), 'refinement_seconds':round(refinement_seconds,3),
+                         'total_seconds':round(time.monotonic()-began,3)}
+    result['artifacts'].append('raw-tracks.jsonl')
+    if refinement is not None:
+        result['refinement'] = refinement
+        result['artifacts'].append('refinement.json')
+    from identity_pipeline import write_json
+    write_json(directory/'result.json', result)
+    return result
