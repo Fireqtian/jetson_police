@@ -17,11 +17,8 @@ PROJECT = ROOT.parents[1]
 
 
 def bootstrap():
-    for path in [ROOT / 'deps', Path(os.getenv('IDENTITY_DEPS_DIR', '/home/ad/SSD/qjw/traffic_vlm/runtime/identity-development/deps'))]:
-        sys.path.insert(0, str(path))
+    sys.path.insert(0, str(ROOT / 'deps'))
     sys.path.insert(0, str(ROOT / 'external/FDTA'))
-    # Read-only common dependencies; keep the NVIDIA torch environment first.
-    sys.path.append('/home/ad/SSD/qjw/.venv/lib/python3.10/site-packages')
 
 
 def reference_attention():
@@ -41,7 +38,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('video', type=Path)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--checkpoint', type=Path, default=ROOT/'cache/FDTA-DanceTrack.pth')
+    model_root = Path(os.environ.get('IDENTITY_MODEL_DIR', str(ROOT.parents[1]/'models/identity')))
+    parser.add_argument('--checkpoint', type=Path, default=model_root/'FDTA-DanceTrack.pth')
     parser.add_argument('--config', default='dancetrack')
     parser.add_argument('--attention', choices=('reference', 'compiled'), default='reference')
     parser.add_argument('--max-frames', type=int, default=0)
@@ -106,7 +104,7 @@ def main():
     if writer is not None and not writer.isOpened():raise RuntimeError('Cannot open video writer')
     count=0;input_frame=0;next_sample_time=0.;unique=set();latencies=[];began=time.monotonic();shot=1;previous=None
     if args.reset_on_cut:
-        sys.path.insert(0,str(PROJECT/'src'))
+        sys.path.insert(0,str(PROJECT))
         from identity_pipeline import shot_signature,is_cut
     try:
         with (args.output/'tracks.jsonl').open('w',encoding='utf-8') as output, (args.output/'mot.txt').open('w') as mot:

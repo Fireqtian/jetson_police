@@ -9,7 +9,7 @@ import numpy as np
 
 
 def activate_dependencies():
-    path = os.getenv('IDENTITY_DEPS_DIR', '')
+    path = os.getenv('IDENTITY_DEPS_DIR', str(Path(__file__).resolve().parent / 'experiments/identity_sota/deps'))
     if path and path not in sys.path:
         sys.path.append(path)
 
@@ -23,7 +23,7 @@ class ReID:
             raise RuntimeError('人物身份分析需要可用的 CUDA 环境')
         if size not in ('x0_5', 'x1_0'):
             raise ValueError('不支持的 ReID 模型')
-        root = Path(os.environ.get('IDENTITY_MODEL_DIR', str(Path(__file__).parent / 'models/identity')))
+        root = Path(os.environ.get('IDENTITY_MODEL_DIR', str(Path(__file__).resolve().parent / 'models/identity')))
         candidates = sorted(root.glob(f'osnet_{size}_msmt17_*.pth'))
         if len(candidates) != 1:
             raise RuntimeError(f'缺少唯一的 MSMT17 ReID 权重：{root}/osnet_{size}_msmt17_*.pth')

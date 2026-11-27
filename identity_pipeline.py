@@ -159,7 +159,7 @@ def analyze(source, directory, options, update, cancelled=lambda: False, detecto
         from stream_models import TensorRTYoloDetector
         root = Path(__file__).parent
         model = Path(os.getenv('IDENTITY_PEOPLE_MODEL', str(root / 'models/people-yolov8n.onnx')))
-        engines = Path(os.getenv('TRAFFIC_TRT_ENGINE_DIR', '/data/engines'))
+        engines = Path(os.getenv('TRAFFIC_TRT_ENGINE_DIR', str(root / 'models/identity')))
         detector = TensorRTYoloDetector(model, engines / 'people-yolov8n.plan', confidence=.12, target_label='person')
     raw_path = directory / 'observations.jsonl'
     try:

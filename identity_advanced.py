@@ -109,10 +109,14 @@ def stop_process(process):
 
 def run_tracker(model, source, directory, total_frames, update, cancelled, sample_fps):
     root = advanced_root()
+    project = Path(__file__).resolve().parent
     output = directory / 'native-output'
     env = os.environ.copy()
     env.update(PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='4',
-               HF_HUB_OFFLINE='1', WANDB_MODE='disabled')
+               HF_HUB_OFFLINE='1', WANDB_MODE='disabled',
+               IDENTITY_MODEL_DIR=str(Path(os.getenv('IDENTITY_MODEL_DIR', project / 'models/identity'))),
+               IDENTITY_DEPS_DIR=str(root / 'deps'),
+               PYTHONPATH=os.pathsep.join([str(project), str(root / 'deps'), os.environ.get('PYTHONPATH', '')]).rstrip(os.pathsep))
     for key, name in [('TORCH_HOME', 'torch'), ('HF_HOME', 'huggingface'), ('XDG_CACHE_HOME', 'xdg'),
                       ('MPLCONFIGDIR', 'matplotlib'), ('YOLO_CONFIG_DIR', 'yolo-config')]:
         cache = root / 'cache' / name; cache.mkdir(parents=True, exist_ok=True); env[key] = str(cache)

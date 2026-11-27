@@ -1,6 +1,6 @@
 # 单摄像头遮挡身份保持实验（2026-11-21）
 
-实验位于 `feat/jetson-idtracing-inference` 开发分支。现已同时提供命令行入口和原身份分析网页中的模型选择：FDTA、CAMELTrack + KPR、BoT-SORT + OSNet（原版）。网页默认 FDTA，关闭行为解释以便先比较跟踪结果；历史任务仍按原模型显示。
+项目提供命令行入口和人物身份分析网页中的三种跟踪模型：FDTA、CAMELTrack + KPR、BoT-SORT + OSNet（原版）。网页按可用状态选择模型，关闭行为解释以便先比较跟踪结果；历史任务仍按原模型显示。
 
 ## 已跑的完整流程
 
@@ -41,24 +41,24 @@ CAMEL 也严格加载全部关联权重。KPR 按官方 TrackLab 包装器加载
 
 ## 在已经准备好的 Jetson 上使用
 
-在项目根目录运行，输出目录必须新建且位于本实验的 `runs/` 内：
+在项目根目录运行，使用当前 Python 环境（也可用 `TRAFFIC_PYTHON` 指定 Jetson CUDA 环境），输出目录必须位于本实验的 `runs/` 内：
 
 ```bash
-python3 experiments/identity_sota/run.py fdta experiments/identity_sota/cache/05-input.mp4 --output experiments/identity_sota/runs/my-fdta
-python3 experiments/identity_sota/run.py camel experiments/identity_sota/cache/05-input.mp4 --output experiments/identity_sota/runs/my-camel
+python3 experiments/identity_sota/run.py fdta /path/to/video.mp4 --output experiments/identity_sota/runs/my-fdta
+python3 experiments/identity_sota/run.py camel /path/to/video.mp4 --output experiments/identity_sota/runs/my-camel
 ```
 
-CAMEL 可加 `--imgsz 1920` 保留更多室内画面细节。`baseline` 可复跑原实现的逐帧对照。入口自动检查开发分支，使用已有 `.venv-traffic/bin/python`，缓存、输出和临时文件写在本实验目录中。
+CAMEL 可加 `--imgsz 1920` 保留更多室内画面细节。`baseline` 可复跑原实现的逐帧对照。缓存、输出和临时文件写在本实验目录中。
 
 网页入口复用上述完整权重和运行器，通过 `--tracks-only --reset-on-cut` 输出逐帧预测，由共同结果生成器渲染、编码、生成证据与可选解释。旧版的拆分/重连/遮挡过滤不作用于新模型。网页使用独立子进程，不把实验包注入网页服务；取消任务会停止整个推理进程组。源帧、原生编号和镜头编号保留在结果中。
 
 每个候选输出 `tracks.jsonl`、`mot.txt`、`annotated.avi`、`summary.json`。原实现输出其已有格式。室内四路对照是 `runs/review-05-all/comparison.mp4`，室外三路对照是 `runs/review-06/comparison.mp4`，全部使用原始预测，无显示过滤；各面板 ID 独立编号，视频无音轨。
 
-依赖已独立准备在 `deps/`，权重在 `cache/`。`requirements-fdta.txt` / `requirements-camel.txt` 记录本轮新增依赖；保留 NVIDIA 原有 torch/torchvision/OpenCV。需要重新展开已有离线 wheel 时执行 `python3 experiments/identity_sota/prepare_deps.py`。另复用已有 SciPy 与部署依赖，机器路径见 `run.py`。这不是可在任意平台直接安装的完整环境锁。
+算法依赖源码位于 `external/`，Python 依赖包（含 Jetson ARM64 的 SciPy 二进制）已展开在 `deps/`。身份模型权重集中在项目根目录 `models/identity/`，人体检测 ONNX 位于 `models/people-yolov8n.onnx`；所用 OSNet、FDTA、CAMELTrack、KPR 和 YOLO 权重的文件名、来源及校验值见 `models/identity/manifest.json`。`requirements-fdta.txt` / `requirements-camel.txt` 记录依赖版本。运行仍需要兼容的 NVIDIA PyTorch、torchvision、CUDA、TensorRT、OpenCV 和 FFmpeg 环境；这些硬件运行时不适合从其他平台拷贝进项目。
 
 评估与对照脚本分别为 `evaluate_sampled.py`、`render_review.py`。评估器已有稳定 ID、身份交换、漏检、缺帧、重复帧 5 项协议测试。
 
-`external/`、`deps/`、`cache/`、`runs/` 被 Git 忽略，避免将大权重、视频和第三方包混入代码提交。代码、人工标注、来源清单和精简结果可供审查。本轮未创建提交或推送。
+`cache/`、`runs/` 和大模型权重被 Git 忽略；第三方源码和依赖代码保留在项目目录中，并保留各自许可证。KPR 的 Hippocratic License 3.0 可能限制用途，部署前应确认具体用途符合许可证。
 
 ## 来源与适配范围
 

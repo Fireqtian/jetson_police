@@ -6,6 +6,8 @@
 
 人物身份分析页面位于「算法管理」子菜单，任务与原业务数据库分开保存。行为解释默认关闭；开启后只调用身份分析模块自带的可见行为描述提示，不更改现有检测提示词。
 
+身份分析使用的 OSNet、FDTA、CAMELTrack + KPR 权重放在 `models/identity/`；第三方算法源码和 Python 依赖代码放在 `experiments/identity_sota/external/` 与 `experiments/identity_sota/deps/`。大模型权重和 Jetson TensorRT 引擎被 Git 忽略，随机器本地使用。运行仍需兼容的 Jetson CUDA、PyTorch、TensorRT、OpenCV 与 FFmpeg 环境。
+
 **请先阅读 HANDOFF.md**：完整部署步骤、依赖、模型许可、验证记录和待办事项均在该文件。
 
 - 本工作副本使用 `VLM_BASE_URL=http://127.0.0.1:8000/v1` 与 `VLM_MODEL=qwen3.5-4b`，Web 进程不再加载第二份 Qwen 权重。

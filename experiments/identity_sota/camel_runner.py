@@ -6,6 +6,7 @@ is scoped to the two official, locally downloaded checkpoint paths.
 import argparse
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import time
 import sys
@@ -18,6 +19,8 @@ import torch
 from omegaconf import OmegaConf
 from ultralytics import YOLO
 from yacs.config import CfgNode as CN
+
+MODEL_ROOT=Path(os.environ.get('IDENTITY_MODEL_DIR', str(Path(__file__).resolve().parents[2]/'models/identity')))
 
 
 @contextmanager
@@ -109,11 +112,11 @@ def main():
     args.output.mkdir(parents=True,exist_ok=True)
     if (args.output/'tracks.jsonl').exists():raise FileExistsError('Use a new output directory')
     torch.set_num_threads(4)
-    pose=YOLO(ROOT/'cache/yolo11x-pose.pt')
-    kpr_path=ROOT/'cache/kpr_dancetrack_sportsmot_posetrack21_occludedduke_market_split0.pth.tar'
+    pose=YOLO(MODEL_ROOT/'yolo11x-pose.pt')
+    kpr_path=MODEL_ROOT/'kpr_dancetrack_sportsmot_posetrack21_occludedduke_market_split0.pth.tar'
     kpr=KPR(kpr_path)
     from cameltrack import CAMELTrack
-    checkpoint=ROOT/'cache/camel_bbox_app_kps_global.ckpt'
+    checkpoint=MODEL_ROOT/'camel_bbox_app_kps_global.ckpt'
     saved=torch.load(checkpoint,map_location='cpu',weights_only=False)
     hparams=OmegaConf.create(saved['hyper_parameters'])
     hparams['_target_']='cameltrack.CAMEL'
@@ -135,7 +138,7 @@ def main():
     if writer is not None and not writer.isOpened():raise RuntimeError('Cannot write video')
     count=0;source_frame=0;next_sample_time=0.;index=0;ids=set();latencies=[];began=time.monotonic();shot=1;previous=None
     if args.reset_on_cut:
-        sys.path.insert(0,str(ROOT.parents[1]/'src'))
+        sys.path.insert(0,str(ROOT.parents[2]))
         from identity_pipeline import shot_signature,is_cut
     try:
         with (args.output/'tracks.jsonl').open('w') as output,(args.output/'mot.txt').open('w') as mot:

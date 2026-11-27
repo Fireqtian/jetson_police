@@ -9,8 +9,13 @@ def advanced_root():
     return Path(os.getenv('IDENTITY_ADVANCED_ROOT', str(Path(__file__).resolve().parent / 'experiments/identity_sota')))
 
 
+def identity_model_root():
+    return Path(os.getenv('IDENTITY_MODEL_DIR', str(Path(__file__).resolve().parent / 'models/identity')))
+
+
 def native_available(model):
     root = advanced_root()
+    model_root = identity_model_root()
     weights = {
         'fdta': [('FDTA-DanceTrack.pth', 789476548)],
         'camel': [('camel_bbox_app_kps_global.ckpt', 525749730),
@@ -24,5 +29,5 @@ def native_available(model):
     return ((root / (model + '_runner.py')).is_file()
             and all((root / 'external' / name).is_dir() for name in sources)
             and all((root / 'deps' / name).is_dir() for name in dependencies)
-            and all((root / 'cache' / name).is_file() and (root / 'cache' / name).stat().st_size == size
+            and all((model_root / name).is_file() and (model_root / name).stat().st_size == size
                     for name, size in weights[model]))

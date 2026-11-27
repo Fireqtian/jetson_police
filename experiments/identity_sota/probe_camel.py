@@ -9,8 +9,7 @@ for key,rel in [('YOLO_CONFIG_DIR','yolo-config'),('MPLCONFIGDIR','matplotlib'),
     path=ROOT/'cache'/rel;path.mkdir(parents=True,exist_ok=True);os.environ[key]=str(path)
 os.environ.update(WANDB_MODE='disabled',MPLBACKEND='Agg',HF_HUB_OFFLINE='1',PYTHONDONTWRITEBYTECODE='1')
 sys.path[:0]=[str(ROOT/'deps'),str(ROOT/'external/KPR-camel'),str(ROOT/'external/CAMELTrack'),
-              '/home/ad/SSD/qjw/traffic_vlm/runtime/identity-development/deps']
-sys.path.append('/home/ad/SSD/qjw/.venv/lib/python3.10/site-packages')
+              str(ROOT/'external/FDTA')]
 
 
 def main():
