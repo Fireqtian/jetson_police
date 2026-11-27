@@ -383,7 +383,7 @@ def artifact(job_id: str, name: str):
     directory = checked_job(job_id)
     if read_job(directory)['status'] != 'completed':
         raise HTTPException(409, '任务尚未完成')
-    if not (name in {'annotated.mp4', 'result.json', 'tracks.jsonl', 'timeline.csv', 'features.npz', 'raw-tracks.jsonl', 'refinement.json'}
+    if not (name in {'annotated.mp4', 'result.json', 'tracks.jsonl', 'timeline.csv', 'features.npz', 'raw-tracks.jsonl', 'refinement.json', 'lifecycle.json', 'recovery.json'}
             or re.fullmatch(r'(?:evidence|crop)-P\d{3,}-[0-2]\.jpg', name)):
         raise HTTPException(404, '结果文件不存在')
     path = directory / name

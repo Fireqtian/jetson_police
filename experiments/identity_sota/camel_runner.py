@@ -1,4 +1,4 @@
-"""Official CAMELTrack + KPR + YOLO11x-pose, isolated full-frame experiment.
+"""CAMELTrack + KPR + YOLO11x-pose with conservative old-ID recovery.
 
 Uses the upstream tracker and KPR preprocessing. Checkpoint loading compatibility
 is scoped to the two official, locally downloaded checkpoint paths.
@@ -110,6 +110,7 @@ def main():
     parser.add_argument('--sample-fps',type=float,default=8)
     parser.add_argument('--lost-seconds',type=float,default=5.0)
     parser.add_argument('--gallery-seconds',type=float,default=50/30)
+    parser.add_argument('--no-recovery',action='store_true',help='Disable the conservative old-ID recovery for ablations')
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     if (args.output/'tracks.jsonl').exists():raise FileExistsError('Use a new output directory')
@@ -129,6 +130,9 @@ def main():
     sys.path.insert(0,str(ROOT.parents[1]))
     from identity_time import effective_fps,duration_frames
     output_fps=effective_fps(fps,args.sample_fps)
+    if not args.no_recovery:
+        from identity_recovery import recovery_tracker
+        CAMELTrack=recovery_tracker(CAMELTrack)
     tracker=CAMELTrack(CAMEL=hparams,device='cuda',min_det_conf=.4,min_init_det_conf=.6,
                       min_num_hits=0,max_wo_hits=duration_frames(args.lost_seconds,output_fps),
                       max_track_gallery_size=duration_frames(args.gallery_seconds,output_fps))
@@ -173,6 +177,8 @@ def main():
                     df=pd.DataFrame(rows,columns=columns,index=np.arange(index,index+len(rows)))
                     index+=len(rows)
                     detections=tracker.preprocess(frame,df,pd.Series({'id':count}))
+                    if not args.no_recovery:
+                        tracker.recovery_time=source_time;tracker.recovery_frame=frame_number;tracker.recovery_shot=shot
                     result=tracker.process(detections,df,pd.DataFrame())
                     torch.cuda.synchronize();latencies.append(time.monotonic()-start)
                     points=[]
@@ -197,7 +203,11 @@ def main():
     summary={'model':'CAMELTrack + KPR + YOLO11x-pose','frames':count,'fps':output_fps,'unique_ids':len(ids),
              'seconds':time.monotonic()-began,'mean_frame_seconds':float(np.mean(latencies)),
              'imgsz':args.imgsz,'requested_fps':args.sample_fps,'source_fps':fps,
-             'lost_seconds':args.lost_seconds,'gallery_seconds':args.gallery_seconds,'sim_threshold':.5,'note':'Raw outputs; no old split/relink/overlap filters.'}
+             'lost_seconds':args.lost_seconds,'gallery_seconds':args.gallery_seconds,'sim_threshold':.5,
+             'note':'Native observations before public-ID confirmation; recovery decisions are recorded in recovery.json.'}
+    recovered=getattr(tracker,'recovery_events',[])
+    summary['recovered_observations']=len(recovered)
+    (args.output/'recovery.json').write_text(json.dumps({'version':1,'enabled':not args.no_recovery,'events':recovered},indent=2))
     (args.output/'summary.json').write_text(json.dumps(summary,indent=2))
     print(json.dumps(summary),flush=True)
 

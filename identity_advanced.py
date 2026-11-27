@@ -32,12 +32,8 @@ class NativeSegment:
         return self.points[-1]['time']
 
 
-def import_native_tracks(path, directory, expected_frames, cancelled):
-    """Split visibility intervals, while keeping the same model ID across gaps.
-
-    No legacy overlap rejection, appearance splitting, short-track suppression,
-    or offline identity relinking is applied to these already-associated IDs.
-    """
+def import_native_tracks(path, directory, expected_frames, cancelled, allow_unconfirmed=False):
+    """Import visible intervals and preserve explicitly tentative boxes as ID?."""
     identities = {}
     segments = []
     active = {}
@@ -57,10 +53,10 @@ def import_native_tracks(path, directory, expected_frames, cancelled):
             points = []; seen = set()
             for raw in row['points']:
                 native = raw['person_id']
-                if native is None:
+                if native is None and not allow_unconfirmed:
                     raise ValueError('新模型返回了无编号观测')
                 key = (shot, native)
-                if key in seen:
+                if native is not None and key in seen:
                     raise ValueError('同帧同一人物编号出现多次')
                 seen.add(key)
                 box = np.array(raw['box'], dtype=float)
@@ -68,6 +64,12 @@ def import_native_tracks(path, directory, expected_frames, cancelled):
                 if (box.shape != (4,) or not np.isfinite(box).all() or not math.isfinite(score)
                         or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)):
                     raise ValueError('模型返回无效人体框或置信度')
+                if native is None:
+                    points.append({'frame':row['frame'], 'time':round(row['time'],6),
+                        'box':box.tolist(), 'score':score, 'native_id':None, 'shot':shot,
+                        'tracklet':None, 'candidate_id':raw.get('candidate_id'),
+                        'source_native_id':raw.get('source_native_id'), 'identity_status':'tentative'})
+                    continue
                 if key not in identities:
                     pid = f'P{len(people)+1:03d}'
                     identities[key] = len(people)
@@ -242,17 +244,41 @@ def analyze(source, directory, options, update, cancelled):
         refinement = run_refinement(source, directory, update, cancelled)
         refinement_seconds = time.monotonic()-refinement_began
         tracks_path = directory/'refined-tracks.jsonl'
-    items, mapping, people, processed, shots = import_native_tracks(tracks_path, directory, frames, cancelled)
+    from identity_lifecycle import confirm
+    from identity_refinement import load_rows
+    confirmation_began=time.monotonic()
+    update(stage='confirming',progress=64)
+    try:
+        confirmed_rows,lifecycle=confirm(load_rows(tracks_path),cancelled=cancelled)
+    except InterruptedError:
+        check_cancel(cancelled);raise
+    tracks_path=directory/'confirmed-tracks.jsonl'
+    with tracks_path.open('w',encoding='utf-8') as file:
+        for row in confirmed_rows:
+            check_cancel(cancelled);file.write(json.dumps(row)+'\n')
+    from identity_pipeline import write_json
+    lifecycle['recovered_observations']=summary.get('recovered_observations',0)
+    write_json(directory/'lifecycle.json',lifecycle)
+    confirmation_seconds=time.monotonic()-confirmation_began
+    items, mapping, people, processed, shots = import_native_tracks(tracks_path, directory, frames, cancelled,allow_unconfirmed=True)
     weak = sum(p['weak_track'] for p in people)
     warnings = [f'{weak} 个人物编号仅有 1–2 次观测，可能为瞬时误检，请结合视频复核。'] if weak else []
+    if lifecycle['tentative_identities']:
+        warnings.append(f'{lifecycle["tentative_identities"]} 段候选轨迹尚未通过身份确认，保留为 ID?，未生成人物行为解释。')
     result = finalize(source, directory, options, update, cancelled,
                     fps=fps, frame_index=count, width=width, height=height, sample_fps=output_fps,
                     processed=processed, shot=shots, items=items, mapping=mapping, people=people,
-                    decisions=[], uncertain=[], unassigned=0, began=began, warnings=warnings)
+                    decisions=[], uncertain=[], unassigned=lifecycle['unassigned_observations'], began=began, warnings=warnings)
     result['sampling'] = {'requested_fps':sample_fps, 'effective_fps':output_fps, 'source_fps':fps}
-    result['timings'] = {'model_seconds':round(model_seconds,3), 'refinement_seconds':round(refinement_seconds,3),
-                         'total_seconds':round(time.monotonic()-began,3)}
+    result.setdefault('timings',{}).update(model_seconds=round(model_seconds,3),
+        refinement_seconds=round(refinement_seconds,3),confirmation_seconds=round(confirmation_seconds,3),
+        total_seconds=round(time.monotonic()-began,3))
+    result['lifecycle']=lifecycle
     result['artifacts'].append('raw-tracks.jsonl')
+    result['artifacts'].append('lifecycle.json')
+    if (output/'recovery.json').exists():
+        shutil.copyfile(output/'recovery.json',directory/'recovery.json')
+        result['artifacts'].append('recovery.json')
     if refinement is not None:
         result['refinement'] = refinement
         result['artifacts'].append('refinement.json')

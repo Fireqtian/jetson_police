@@ -235,6 +235,7 @@ def finalize(source, directory, options, update, cancelled, *, fps, frame_index,
              sample_fps, processed, shot, items, mapping, people, decisions, uncertain,
              unassigned, began, warnings=None):
     """Shared video, evidence, timeline and optional VLM output for every backend."""
+    phase_started=time.monotonic()
     raw_path = directory / 'observations.jsonl'
     evidence_frames = {}
     for person in people:
@@ -285,6 +286,8 @@ def finalize(source, directory, options, update, cancelled, *, fps, frame_index,
         capture.release()
         writer.release()
     update(stage='encoding', progress=86)
+    render_seconds=time.monotonic()-phase_started
+    phase_started=time.monotonic()
     with (directory / 'encoding.log').open('wb') as log:
         process = subprocess.Popen(['ffmpeg', '-nostdin', '-y', '-i', str(directory / 'preview.avi'),
                                     '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
@@ -304,17 +307,21 @@ def finalize(source, directory, options, update, cancelled, *, fps, frame_index,
                 except subprocess.TimeoutExpired:
                     process.kill(); process.wait()
     (directory / 'preview.avi').unlink(missing_ok=True)
+    encoding_seconds=time.monotonic()-phase_started
     with (directory / 'timeline.csv').open('w', encoding='utf-8-sig', newline='') as file:
         output = csv.writer(file)
         output.writerow(['person_id', 'tracklet', 'start_seconds', 'end_seconds', 'observed_frames', 'shot', 'split_reason'])
         for item in items:
             output.writerow([mapping[item.key], item.key, item.start, item.end, len(item.points), item.shot, item.split_reason])
     warnings = warnings if warnings is not None else ([f'{unassigned} 次人体观测因重叠严重或轨迹过短而保留为 ID?，未强行绑定。'] if unassigned else [])
+    phase_started=time.monotonic();description_calls=0
     for i, person in enumerate(people):
         check_cancel(cancelled)
         update(stage='describing' if options['describe'] else 'finalizing', progress=88 + round(i / max(1, len(people)) * 10))
         if options['describe']:
+            person_began=time.monotonic();description_calls+=1
             person['analysis'] = describe_person(person, person['evidence'], directory, 'identity:' + directory.name, cancelled)
+            person['analysis']['seconds']=round(time.monotonic()-person_began,3)
             if person['analysis']['status'] != 'ready':
                 warnings.append(person['id'] + '：' + person['analysis'].get('error', '解释未完成'))
         del person['evidence_points']
@@ -327,6 +334,8 @@ def finalize(source, directory, options, update, cancelled, *, fps, frame_index,
               'tracklets': len(items), 'persons': people, 'links': decisions, 'uncertain_links': uncertain,
               'unassigned_observations': unassigned,
               'warnings': warnings, 'wall_seconds': round(time.monotonic()-began, 2),
+              'timings': {'render_seconds':round(render_seconds,3),'encoding_seconds':round(encoding_seconds,3),
+                          'description_seconds':round(time.monotonic()-phase_started,3),'description_calls':description_calls},
               'artifacts': ['annotated.mp4', 'tracks.jsonl', 'timeline.csv', 'result.json'] + (['features.npz'] if (directory / 'features.npz').is_file() else []),
               'limits': ['编号仅属于本录像；画面切换后重新编号，不跨摄像头或录像识别人名。',
                          '身份关联是外观和运动证据的估计；同衣着、严重遮挡和长时间离开可能无法恢复。',

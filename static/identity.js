@@ -18,7 +18,7 @@
         camel: '按所选帧率分析录像。',
         legacy: '使用 OSNet 外观特征辅助人物跟踪。'
       })[form.tracking_model]);
-      const stageNames = { uploading: '上传录像', queued: '排队等待', loading: '加载人物模型', reid: '提取清晰外观证据', refining: '复核人物身份', cleaning: '清理人物编号', tracking: '检测与初步跟踪', linking: '整理身份与时间线', rendering: '渲染最终编号', encoding: '生成结果视频', describing: '按人物生成行为解释', finalizing: '整理结果', completed: '已完成', cancelling: '正在取消', cancelled: '已取消', stopped: '已停止' };
+      const stageNames = { uploading: '上传录像', queued: '排队等待', loading: '加载人物模型', reid: '提取清晰外观证据', refining: '复核人物身份', confirming: '确认人物身份', cleaning: '清理人物编号', tracking: '检测与初步跟踪', linking: '整理身份与时间线', rendering: '渲染最终编号', encoding: '生成结果视频', describing: '按人物生成行为解释', finalizing: '整理结果', completed: '已完成', cancelling: '正在取消', cancelled: '已取消', stopped: '已停止' };
       const statusNames = { pending: '排队中', uploading: '上传中', processing: '分析中', completed: '已完成', failed: '失败', cancelled: '已取消', cancelling: '取消中', interrupted: '服务中断' };
       const result = computed(() => selected.value?.result);
       const cleanupRemoved = computed(() => (result.value?.persons || []).filter(item => cleanupForm.excluded_ids.includes(item.id)).map(item => item.id));
@@ -170,10 +170,13 @@
                 <p>最终 {{ result.persons.length }} 个人物编号 · {{ result.tracklets }} 段可见轨迹<span v-if="(result.tracking_model || 'legacy')==='legacy'"> · {{ result.links.length }} 次身份关联</span></p>
                 <p v-if="result.refinement">离线复核：{{ result.refinement.accepted_links }} 次轨迹续接，{{ result.refinement.appearance_splits }} 处外观变化分段，{{ result.refinement.uncertain_links }} 处关联歧义。<a :href="url('raw-tracks.jsonl')" download>原始轨迹</a> · <a :href="url('refinement.json')" download>复核记录</a></p>
                 <p v-if="result.sampling">本次采样：{{ result.sampling.effective_fps.toFixed(2) }} FPS；原视频：{{ result.sampling.source_fps.toFixed(2) }} FPS。</p>
+                <p v-if="result.lifecycle">已确认 {{ result.lifecycle.confirmed_identities }} 个身份，{{ result.lifecycle.tentative_identities }} 段候选轨迹保留为 ID?，仅解释已确认身份。<a :href="url('lifecycle.json')" download>身份确认记录</a></p>
+                <details v-if="result.lifecycle?.candidates?.length"><summary>待确认轨迹（{{ result.lifecycle.candidates.length }} 段）</summary><p>这些轨迹仍保留在视频中，可能是短暂出现的真人、断轨或误检。</p><p v-for="item in result.lifecycle.candidates" :key="item.shot+'-'+item.native_id"><button @click="seek(item.start)">{{ seconds(item.start) }}–{{ seconds(item.end) }}</button> 候选 {{ item.native_id }} · {{ item.observations }} 次观测</p></details>
+                <p v-if="result.timings?.model_seconds!=null && result.timings?.description_seconds!=null">跟踪（含加载）{{ result.timings.model_seconds.toFixed(1) }} 秒 · 人物解释 {{ result.timings.description_seconds.toFixed(1) }} 秒（{{ result.timings.description_calls }} 次） · 总耗时 {{ result.timings.total_seconds.toFixed(1) }} 秒</p>
                 <details v-if="result.refinement?.review_spans?.length"><summary>遮挡复核时段（{{ result.refinement.review_spans.length }} 段）</summary><p>这些时段人体框重叠较多，外观证据可能不足，请查看视频确认身份。</p><p v-for="(span,index) in result.refinement.review_spans" :key="index"><button @click="seek(span.start)">{{ seconds(span.start) }}–{{ seconds(span.end) }}</button> 原始编号 {{ span.native_ids.join(' / ') }}</p></details>
                 <video ref="video" :key="selectedId" controls preload="metadata" class="identity-video" :src="url('annotated.mp4')"></video>
                 <p v-if="(result.tracking_model || 'legacy')==='legacy'">黄框 ID? 表示该观测暂时无法可靠绑定。结果视频不含音频。</p>
-                <p v-else>结果视频不含音频。短暂出现的编号可能为误检，请结合视频复核。</p>
+                <p v-else>结果视频不含音频。黄框 ID? 表示该观测尚未通过身份确认，请结合视频复核。</p>
                 <p class="identity-downloads"><a :href="url('annotated.mp4')" download>下载标注视频</a><a :href="url('timeline.csv')" download>人物时间线 CSV</a><a :href="url('result.json')" download>完整报告 JSON</a><a :href="url('tracks.jsonl')" download>逐帧轨迹</a></p>
                 <p v-for="warning in result.warnings" :key="warning" class="identity-error">{{ warning }}</p>
                 <div class="identity-cleanup"><h3>清理误检编号</h3><p>可按累计观测帧数勾选短暂编号，再逐个取消勾选，保留短暂出现的真实人物；也可直接在下方勾选。生成清理版后，视频、截图和时间线会一起更新；原始结果保留，无需重新推理。</p>
