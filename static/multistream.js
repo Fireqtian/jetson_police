@@ -2,7 +2,7 @@
   'use strict';
   const { defineComponent, ref, reactive, computed, onMounted, onBeforeUnmount } = window.Vue;
   const STORAGE_KEY = 'traffic-multistream-runs-v1';
-  const blankSlot = index => ({ index, sourceId: '', detTaskId: 'builtin9', runId: '', task: null, events: [], vlmLog: [], alerts: [], loading: false, error: '', videoEl: null });
+  const blankSlot = index => ({ index, sourceId: '', detTaskId: 'builtin9', runId: '', task: null, events: [], vlmLog: [], alerts: [], loading: false, error: '', previewError: '', videoEl: null });
   function readSavedSlots() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
@@ -27,7 +27,7 @@
         const source = sourceFor(id);
         if (!source || !id) return '';
         if (source.kind === 'file') return `/uploads/${encodeURIComponent(String(source.uri).split(/[\\/]/).pop())}`;
-        return `/api/sources/${encodeURIComponent(id)}/stream`;
+        return `/api/sources/${encodeURIComponent(id)}/video`;
       };
       function saveSlots() {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(slots.map(slot => ({ sourceId: slot.sourceId, detTaskId: slot.detTaskId, runId: slot.runId })))); } catch {}
@@ -84,7 +84,7 @@
         if (!slot.sourceId || !slot.detTaskId || slot.runId || slot.loading || (busy.value && !batch)) return;
         const source = sourceFor(slot.sourceId);
         if (!source) { slot.error = '请选择「数据源管理」中已登记的视频源'; return; }
-        slot.loading = true; slot.error = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = [];
+        slot.loading = true; slot.error = ''; slot.previewError = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = [];
         try {
           const created = await api('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_id: source.id, det_task_id: slot.detTaskId }) });
           slot.runId = created.run_id;
@@ -110,9 +110,10 @@
       function clearSlot(slot) {
         if (isActive(slot)) return;
         if (slot.videoEl) { slot.videoEl.pause(); slot.videoEl = null; }
-        slot.runId = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = []; slot.error = '';
+        slot.runId = ''; slot.task = null; slot.events = []; slot.vlmLog = []; slot.alerts = []; slot.error = ''; slot.previewError = '';
         saveSlots();
       }
+      function onPreviewError(slot) { slot.previewError = '视频预览连接失败；请检查数据源连通性后重试。'; }
       function openRun(slot) { if (slot.runId) emit('open-run', slot.runId); }
       function openAlert() { emit('open-view', 'alerts'); }
       function openReview() { emit('open-view', 'review'); }
@@ -126,7 +127,7 @@
       function snapshotUrl(name) { return name ? `/snapshots/${encodeURIComponent(name)}` : ''; }
       onMounted(async () => { await loadResources(); timer = setInterval(pollSlots, 2500); });
       onBeforeUnmount(() => { alive = false; if (timer) clearInterval(timer); slots.forEach(slot => slot.videoEl?.pause()); });
-      return { sources, detTasks, config, slots, activeCount, busy, error, sourceFor, taskFor, sourceName, isFile, isActive, statusName, sourcePreview, selectChanged, loadResources, start, startSelected, cancel, clearSlot, openRun, openAlert, openReview, fmtTime, severityClass, snapshotUrl };
+      return { sources, detTasks, config, slots, activeCount, busy, error, sourceFor, taskFor, sourceName, isFile, isActive, statusName, sourcePreview, selectChanged, loadResources, start, startSelected, cancel, clearSlot, openRun, openAlert, openReview, fmtTime, severityClass, snapshotUrl, onPreviewError };
     },
     template: `
       <section class="multi-page">
@@ -141,14 +142,15 @@
         <div class="multi-wall-title"><h2>多路运行状态</h2><span>运行中 {{ activeCount }} 路 · MAX_CONCURRENT_ANALYSIS={{ config.max_concurrent_analysis || 1 }}；网络流会持续占用并发槽位，槽位不足时其余通道排队</span></div>
         <div class="multi-wall"><article v-for="slot in slots" :key="slot.index" class="multi-card" :class="severityClass(slot.events[0]?.severity)">
           <header><div><b>{{ sourceName(slot.sourceId) || ('通道 ' + String(slot.index).padStart(2,'0')) }}</b><small>CH {{ String(slot.index).padStart(2,'0') }}</small></div><span class="multi-status" :data-status="slot.task?.status || (slot.loading ? 'pending' : 'idle')">{{ slot.loading ? '创建任务' : statusName(slot.task?.status) }}</span></header>
-          <div class="multi-screen"><video v-if="slot.runId && isFile(slot.sourceId)" :ref="el => slot.videoEl = el" :src="sourcePreview(slot.sourceId)" autoplay controls muted playsinline preload="auto"></video><img v-else-if="slot.runId" :src="sourcePreview(slot.sourceId)" :alt="sourceName(slot.sourceId) + ' 实时预览'" /><div v-else><i>◉</i><b>{{ slot.sourceId ? '启动分析后播放视频' : '通道未选择数据源' }}</b><span>{{ slot.sourceId ? '视频预览与运行记录任务同步启动' : '从数据源管理选择视频源' }}</span></div><span v-if="isActive(slot)" class="multi-live">ANALYZING</span></div>
+          <div class="multi-screen"><video v-if="slot.runId" :ref="el => slot.videoEl = el" :src="sourcePreview(slot.sourceId)" autoplay controls muted playsinline preload="auto" @error="onPreviewError(slot)" @playing="slot.previewError = ''"></video><div v-else><i>◉</i><b>{{ slot.sourceId ? '启动分析后播放视频' : '通道未选择数据源' }}</b><span>{{ slot.sourceId ? '视频预览与运行记录任务同步启动' : '从数据源管理选择视频源' }}</span></div><span v-if="isActive(slot)" class="multi-live">ANALYZING</span></div>
           <div v-if="slot.task" class="multi-run-meta"><span>运行任务 <code>{{ slot.runId }}</code></span><span>{{ taskFor(slot.detTaskId)?.name || slot.task.det_task_id }}</span><el-progress v-if="slot.task.progress > 0" :percentage="slot.task.progress" :status="slot.task.status === 'completed' ? 'success' : undefined" :stroke-width="7" /></div>
           <div v-if="slot.task" class="multi-metrics"><div><b>{{ slot.task.sampled_frames || 0 }}</b><span>抽帧</span></div><div><b>{{ slot.task.edge_checked_frames ?? slot.task.yolo_checked_frames ?? 0 }}</b><span>小模型检查</span></div><div><b>{{ slot.task.vlm_checked_frames || 0 }}</b><span>大模型调用</span></div><div><b>{{ slot.events.length }}</b><span>事件</span></div><div><b>{{ slot.alerts.length }}</b><span>告警</span></div></div>
           <section v-if="slot.task && slot.task.det_task_id === 'safety-stream'" class="multi-stage"><div class="multi-stage-head"><b>场景描述</b><span :data-state="slot.task.scene_description_status || 'idle'">{{ slot.task.scene_description_status === 'ready' ? '已生成' : slot.task.scene_description_status === 'running' ? '分析中' : slot.task.scene_description_status === 'disabled' ? '未启用' : slot.task.scene_description_status === 'failed' ? '失败' : '等待结果' }}</span></div><p>{{ slot.task.scene_description || (slot.task.scene_description_status === 'disabled' ? '大模型未启用。' : slot.task.scene_description_status === 'failed' ? (slot.task.error || '场景描述失败') : '等待场景分析结果') }}</p></section>
-          <section v-if="slot.task" class="multi-stage multi-vlm"><div class="multi-stage-head"><b>视觉大模型</b><span :data-state="slot.task.last_vlm_status || 'idle'">{{ slot.task.last_vlm_status === 'called' ? '已调用' : slot.task.last_vlm_status === 'error' ? '调用异常' : slot.task.last_vlm_status === 'disabled' ? '未启用' : slot.task.last_vlm_status === 'skipped' ? '本轮跳过' : '等待结果' }}</span></div><p>{{ slot.task.last_vlm_output || '等待大模型输出' }}</p><small v-if="slot.task.last_vlm_at">{{ slot.task.last_vlm_event_type }} · {{ slot.task.last_vlm_confidence || '—' }} · {{ slot.task.last_vlm_at }}</small></section>
+          <section v-if="slot.task" class="multi-stage multi-vlm"><div class="multi-stage-head"><b>事件记录</b><span :data-state="slot.task.last_vlm_status || 'idle'">{{ slot.task.last_vlm_status === 'called' ? '已调用' : slot.task.last_vlm_status === 'error' ? '调用异常' : slot.task.last_vlm_status === 'disabled' ? '未启用' : slot.task.last_vlm_status === 'skipped' ? '本轮跳过' : '等待结果' }}</span></div><p>{{ slot.task.last_vlm_output || '等待大模型输出' }}</p><small v-if="slot.task.last_vlm_at">{{ slot.task.last_vlm_event_type }} · {{ slot.task.last_vlm_confidence || '—' }} · {{ slot.task.last_vlm_at }}</small></section>
           <section v-if="slot.events.length" class="multi-run-events"><div class="multi-events-head">事件与证据 <span>{{ slot.events.length }}</span></div><div v-for="event in slot.events.slice(-3).reverse()" :key="event.id" class="multi-run-event"><img v-if="event.snapshot_path" :src="snapshotUrl(event.snapshot_path)" :alt="event.event_type + ' 证据截图'" loading="lazy"><div><b>{{ event.event_type }} <em v-if="event.severity">{{ event.severity }}</em></b><small>{{ fmtTime(event.timestamp_sec) }} · 置信度 {{ event.confidence || '—' }}</small><p>{{ event.description || '暂无说明' }}</p></div></div></section>
           <section v-if="slot.alerts.length" class="multi-alerts"><div class="multi-events-head">已触发告警 <span>{{ slot.alerts.length }}</span></div><div v-for="alert in slot.alerts.slice(0,3)" :key="alert.id" class="multi-alert"><b>{{ alert.severity }} · {{ alert.event_type || alert.title }}</b><span>{{ alert.title }}</span></div></section>
           <p v-if="slot.error" class="multi-error">{{ slot.error }}</p>
+          <p v-if="slot.previewError" class="multi-error">{{ slot.previewError }}</p>
           <footer v-if="slot.runId" class="multi-card-actions"><button type="button" @click="openRun(slot)">在运行记录查看完整详情</button><button type="button" @click="openReview">事件复核</button><button type="button" @click="openAlert">告警中心</button></footer>
         </article></div>
       </section>`

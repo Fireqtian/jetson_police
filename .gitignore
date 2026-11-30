@@ -25,3 +25,8 @@ venv/
 /models/**/*.plan
 /models/**/*.ckpt
 /models/**/*.bin
+
+# Vendored experiment dependencies and downloaded identity checkpoints
+/experiments/identity_sota/deps/
+/experiments/identity_sota/external/
+/models/identity/*.pth.tar

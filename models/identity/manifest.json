@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": "FDTA-DanceTrack.pth",
+      "bytes": 789476548,
+      "sha256": "8fed9a07ab281e1cc733aa3d89a5f22c06ad3985ae5be35ba184ca1ca8bc56c9",
+      "role": "FDTA DanceTrack tracking checkpoint",
+      "source": "Spongebobbbbbbbb/FDTA@80e61bec363af3a4ca71474f8788b6ede8575b45",
+      "license": "MIT"
+    },
+    {
+      "path": "camel_bbox_app_kps_global.ckpt",
+      "bytes": 525749730,
+      "sha256": "978d7d20cfb7492c928af5e18f49cd59fa271c924b23fe1083b38e8cdbda3bc7",
+      "role": "CAMELTrack global association checkpoint",
+      "source": "TrackingLaboratory/CAMELTrack@6759b7c27b99d8f2b8d8a13be69c6dbbb9cc40ff",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "kpr_dancetrack_sportsmot_posetrack21_occludedduke_market_split0.pth.tar",
+      "bytes": 743965624,
+      "sha256": "c7f3a74d86a0bb56940b2703508a50f1d3dbee4d755049272ef5caa18457db3f",
+      "role": "KPR SOLIDER Swin-Base appearance checkpoint",
+      "source": "trackinglaboratory/keypoint_promptable_reid@8b062e905989609060c700e7eb526950e220628b",
+      "license": "Hippocratic License 3.0"
+    },
+    {
+      "path": "yolo11x-pose.pt",
+      "bytes": 118481010,
+      "sha256": "013c43543b0751b8918486ba96e01ee44a59040683a07f96cc22bcc2cb7785f8",
+      "role": "YOLO11x-pose detector",
+      "source": "Ultralytics/YOLO11@8b8ac7d1fae7468f85dbf89670dd66f41f4854e",
+      "license": "AGPL-3.0"
+    },
+    {
+      "path": "osnet_x0_5_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth",
+      "bytes": 11071767,
+      "sha256": "e96cbd20ee9cc3c6dcc0e8f4fbba8c8069d47647a5a96a59ce381fb785c54f68",
+      "role": "OSNet x0.5 MSMT17 ReID checkpoint",
+      "source": "KaiyangZhou/osnet@a5c5cc037c24235cda3b21085b93ad77c9616224",
+      "license": "MIT"
+    },
+    {
+      "path": "osnet_x1_0_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth",
+      "bytes": 17273805,
+      "sha256": "48df972f72887b95cf3b43b3a07c3a7d2398381aea0f9cae64a7ef11d512b727",
+      "role": "OSNet x1.0 MSMT17 ReID checkpoint",
+      "source": "KaiyangZhou/osnet@a5c5cc037c24235cda3b21085b93ad77c9616224",
+      "license": "MIT"
+    },
+    {
+      "path": "people-yolov8n.plan",
+      "bytes": 9309172,
+      "sha256": "674b41c431cf3554b0c207e937af6d2cce879eb6c4696742f3010d4f9cc7d7f6",
+      "role": "TensorRT people detector engine for Jetson",
+      "source": "Locally prepared from models/people-yolov8n.onnx; existing Jetson runtime engine",
+      "license": "AGPL-3.0 model family"
+    },
+    {
+      "path": "../people-yolov8n.onnx",
+      "bytes": 12834838,
+      "sha256": "65158dad735be799c2466fa15e260c09558080bd530b42a8d0c3d1b419afd8b5",
+      "role": "COCO person detector model",
+      "source": "models/manifest.json",
+      "license": "AGPL-3.0"
+    }
+  ]
+}
