@@ -139,7 +139,7 @@
     },
     template: `
       <section class="identity-page">
-        <div class="identity-heading"><div><small>录像分析</small><h1>人物身份与行为回溯</h1><p>为同一段录像中的人物生成稳定编号，查看出现时段与可见行为。</p></div></div>
+        <div class="identity-heading"><div><small>录像分析</small><h1>人物身份与行为回溯</h1><p>为同一段录像中的人物生成稳定编号，查看人物的可见行为。</p></div></div>
         <div class="identity-card">
           <h3>选择录像</h3><p>编号仅在当前录像内有效。遮挡、相似衣着或画面切换可能产生新编号；不确定的关联保留供复核。</p>
           <div class="identity-controls"><input aria-label="人物分析录像" type="file" accept="video/*,.mkv,.avi,.ts" @change="choose" :disabled="loading"><span v-if="sourceTask">已选择运行记录录像：{{ sourceTask.filename }}</span>
@@ -176,9 +176,8 @@
                   <p>将排除 {{ cleanupRemoved.length }} 个编号<span v-if="cleanupRemoved.length">：{{ cleanupRemoved.join('、') }}</span>。只有点击“生成清理版”后才会应用。</p>
                 </div>
                 <div class="identity-people"><div v-for="item in result.persons" :key="item.id" class="identity-person-card" :class="{excluded:cleanupRemoved.includes(item.id)}"><button @click="showPerson(item)" :class="{chosen:person?.id===item.id}"><img :src="url(item.thumbnail)" alt="人物代表截图"><b>{{ item.id }}</b><small>观测 {{ item.observations }} 帧</small><small>{{ seconds(item.start) }}–{{ seconds(item.end) }}</small><small v-if="item.weak_track">观测较少，需复核</small></button><label><input type="checkbox" :aria-label="'排除 '+item.id" :value="item.id" v-model="cleanupForm.excluded_ids" :disabled="cleanupBusy"> 排除此编号</label><small v-if="cleanupRemoved.includes(item.id)">将排除</small></div></div>
-                <div v-if="person" class="identity-person"><h3>{{ person.id }} 的出现时段</h3>
-                  <button v-for="interval in person.intervals" :key="interval.tracklet" @click="seek(interval.start)">{{ seconds(interval.start) }}–{{ seconds(interval.end) }}</button>
-                  <h3>行为解释</h3><template v-if="person.analysis.status==='ready'"><p>{{ person.analysis.summary }}</p><ul><li v-for="(item,index) in person.analysis.observations" :key="index"><button @click="seek(item.time)">{{ seconds(item.time) }}</button> {{ item.description }}</li></ul><p v-for="(text,index) in person.analysis.uncertainties" :key="index">待核实：{{ text }}</p></template>
+                <div v-if="person" class="identity-person">
+                  <h3>{{ person.id }} 的行为解释</h3><template v-if="person.analysis.status==='ready'"><p>{{ person.analysis.summary }}</p><ul><li v-for="(item,index) in person.analysis.observations" :key="index"><button @click="seek(item.time)">{{ seconds(item.time) }}</button> {{ item.description }}</li></ul><p v-for="(text,index) in person.analysis.uncertainties" :key="index">待核实：{{ text }}</p></template>
                   <p v-else>{{ person.analysis.error || '本次未开启行为解释。' }}</p>
                   <h3>取样证据</h3><div class="identity-evidence"><a v-for="item in person.evidence" :key="item.frame" :href="url(item.scene)" target="_blank" rel="noopener"><img :src="url(item.scene)" :alt="person.id+' 在 '+seconds(item.time)+' 的证据帧'"><span>{{ seconds(item.time) }}</span></a></div>
                 </div>
