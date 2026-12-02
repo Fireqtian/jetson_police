@@ -36,6 +36,7 @@ def main():
     os.environ.setdefault('HF_HUB_OFFLINE','1')
     os.environ.setdefault('TRANSFORMERS_OFFLINE','1')
     import cv2
+    import video
     from streaming import StreamModels, StreamDetector, EventDescriber, render_frame, description_frames
     import vlm
 
@@ -64,7 +65,7 @@ def main():
         summary['models']=models.info
         summary['warmup_seconds']=models.warmup_seconds
         summary['model_load_seconds']=time.monotonic()-started
-        capture=cv2.VideoCapture(args.video)
+        capture=video.open_capture(args.video)
         if not capture.isOpened():raise RuntimeError('无法打开视频')
         fps=capture.get(cv2.CAP_PROP_FPS)
         if not fps or fps<=0:raise RuntimeError('文件输入需要有效帧率')

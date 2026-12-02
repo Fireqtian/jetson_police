@@ -143,7 +143,7 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
 
     owner = vlm_owner(run_id)
     cancelled = lambda: STOP_REQUESTED or db.get_status(run_id) in (None, config.STATUS_CANCELLED)
-    capture = cv2.VideoCapture(file_path)
+    capture = video.open_capture(file_path)
     if not capture.isOpened():
         db.update_status(run_id, config.STATUS_FAILED, "无法打开视频源"); return
     live = video.is_stream_path(file_path)

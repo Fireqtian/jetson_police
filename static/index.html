@@ -87,6 +87,7 @@
           <safety-stream v-if="view==='safety'"></safety-stream>
           <multi-stream-inference v-if="view==='multistream'" @open-run="openMultistreamRun" @open-view="switchView"></multi-stream-inference>
           <identity-analysis v-if="view==='identity'"></identity-analysis>
+          <iframe v-if="view==='camera-test'" title="VST 摄像机预览" src="/static/camera-test.html" style="display:block;width:100%;height:calc(100vh - 170px);min-height:560px;border:0;border-radius:10px;background:#08111f"></iframe>
           <!-- ===== 大屏 ===== -->
           <div v-if="view==='dashboard'" class="dash-view">
             <div class="dash-titlebar">
@@ -178,7 +179,8 @@
                 <div class="dashboard-video-grid">
                   <div v-for="(source, index) in dashboardMonitorSources" :key="source.id || ('empty-' + index)" class="dashboard-video-tile">
                     <div class="dashboard-video-tile-head"><span>{{ source.name || source.filename || '监控画面 ' + (index + 1) }}</span><i :class="source.online ? 'is-online' : ''">{{ source.online ? '在线' : '监控' }}</i></div>
-                    <video v-if="source.uri && source.id" :key="'source-' + source.id" :src="'/api/sources/' + source.id + '/video'" autoplay muted playsinline preload="none" class="dashboard-video-player" @error="onDashboardVideoError(source, $event)"></video>
+                    <video v-if="dashboardVstStreamId(source)" :key="'vst-' + source.id" :data-source-id="source.id" :data-player-key="'dashboard:' + source.id" data-vst-view="dashboard" :data-vst-stream-id="dashboardVstStreamId(source)" autoplay muted playsinline class="dashboard-video-player vst-webrtc-video"></video>
+                    <video v-else-if="source.uri && source.id" :key="'source-' + source.id" :src="'/api/sources/' + source.id + '/video'" autoplay muted playsinline preload="none" class="dashboard-video-player" @error="onDashboardVideoError(source, $event)"></video>
                     <video v-else-if="source.file_path" :key="source.id" :src="localVideoUrl(source)" autoplay muted loop playsinline preload="metadata" class="dashboard-video-player" @error="onDashboardVideoError(source, $event)"></video>
                     <div v-if="dashboardVideoErrors[source.id || source.file_path]" class="dashboard-video-error">{{ dashboardVideoErrors[source.id || source.file_path] }}</div>
                     <div v-if="!source.uri && !source.file_path && !dashboardVideoErrors[source.id || source.file_path]" class="dashboard-video-empty">暂无监控画面</div>
@@ -366,8 +368,10 @@
                 </div>
                 <video v-if="taskMedia.localUrl" :src="taskMedia.localUrl" controls preload="metadata" class="video-player"></video>
                 <iframe v-else-if="taskMedia.nativeUrl" :src="taskMedia.nativeUrl" class="video-player native-video-frame" allow="autoplay; fullscreen" loading="eager"></iframe>
+                <video v-else-if="taskMedia.vstStreamId" :key="'run-vst-' + curTask.id" :data-source-id="curTask.source_id || curTask.id" :data-player-key="'run:' + curTask.id" data-vst-view="runs" :data-vst-stream-id="taskMedia.vstStreamId" autoplay muted playsinline class="video-player stream-player vst-webrtc-video"></video>
                 <img v-else-if="taskMedia.proxyUrl" :src="taskMedia.proxyUrl" class="video-player stream-player" />
-                <el-progress v-if="curTask.progress>0" :percentage="curTask.progress" :status="curTask.status==='completed'?'success':curTask.status==='cancelled'?'info':undefined" :stroke-width="10" />
+                <div v-if="taskMedia.vstStreamId && dashboardVideoErrors[curTask.source_id || curTask.id]" class="muted">{{ dashboardVideoErrors[curTask.source_id || curTask.id] }}</div>
+                <el-progress v-if="!isStreamTask && curTask.progress>0" :percentage="curTask.progress" :status="curTask.status==='completed'?'success':curTask.status==='cancelled'?'info':undefined" :stroke-width="10" />
                 <div class="pipeline-metrics">
                   <template v-if="curTask.det_task_id === 'safety-stream'">
                     <div><b>{{ curTask.sampled_frames || 0 }}</b><span>逐帧检测</span></div>
@@ -884,8 +888,10 @@
 
       <!-- 数据源实时预览 -->
       <el-dialog v-model="previewDlg" :title="'实时预览 · '+(previewSrc&&previewSrc.name||'')" width="720px" @closed="previewSrc=null">
+        <video v-if="previewSrc && dashboardVstStreamId(previewSrc)" :key="'source-vst-' + previewSrc.id" :data-source-id="previewSrc.id" :data-player-key="'source-preview:' + previewSrc.id" data-vst-view="source-preview" :data-vst-stream-id="dashboardVstStreamId(previewSrc)" autoplay muted playsinline class="stream-preview vst-webrtc-video"></video>
         <iframe v-if="previewSrc && nativeVideoUrl(previewSrc)" :src="nativeVideoUrl(previewSrc)" class="stream-preview native-video-frame" allow="autoplay; fullscreen" loading="eager"></iframe>
-        <img v-else-if="previewSrc" :src="'/api/sources/'+previewSrc.id+'/stream'" class="stream-preview" />
+        <img v-else-if="previewSrc && !dashboardVstStreamId(previewSrc)" :src="'/api/sources/'+previewSrc.id+'/stream'" class="stream-preview" />
+        <div v-if="previewSrc && dashboardVideoErrors[previewSrc.id]" class="muted">{{ dashboardVideoErrors[previewSrc.id] }}</div>
         <div v-if="previewSrc && nativeVideoUrl(previewSrc)" class="muted" style="margin-top:8px">当前使用浏览器原生播放器直连视频源。</div>
         <div class="muted" style="margin-top:8px">若长时间黑屏：该源可能离线、编码不支持或后端无法访问该网络流，请先执行「测试」。</div>
       </el-dialog>
@@ -1002,8 +1008,9 @@
   <script src="/static/vendor/vue.global.js"></script>
   <script src="/static/vendor/element-plus.js"></script>
   <script src="/static/stream.js"></script>
-  <script src="/static/multistream.js?v=run-pipeline-3"></script>
+  <script src="/static/multistream.js?v=run-pipeline-vst-webrtc-1"></script>
   <script src="/static/identity.js?v=identity-hide-intervals-20261130"></script>
-  <script src="/static/app.js?v=dashboard-video-errors-2"></script>
+  <script src="/static/vst-webrtc.js?v=all-streams-1"></script>
+  <script src="/static/app.js?v=all-streams-vst-webrtc-1"></script>
 </body>
 </html>

@@ -71,7 +71,7 @@ SNAPSHOT_MAX_EDGE = int(os.getenv("SNAPSHOT_MAX_EDGE", "1920"))      # 截图存
 
 # ---- 上传 / 并发 ----
 MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE", str(500 * 1024 * 1024)))  # 500MB
-MAX_CONCURRENT_ANALYSIS = int(os.getenv("MAX_CONCURRENT_ANALYSIS", "1"))
+MAX_CONCURRENT_ANALYSIS = int(os.getenv("MAX_CONCURRENT_ANALYSIS", "4"))
 MAX_PENDING_ANALYSIS = int(os.getenv("MAX_PENDING_ANALYSIS", "4"))
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".m4v", ".ts"}
 
@@ -130,7 +130,7 @@ SEVERITY_MED = {x.strip() for x in os.getenv("SEVERITY_MED_TYPES", "拥堵").spl
 
 # ---- 存储 / 保留 ----
 RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "30"))          # 0 = 永不自动清理
-MIN_FREE_GB = float(os.getenv("MIN_FREE_GB", "5"))
+MIN_FREE_GB = float(os.getenv("MIN_FREE_GB", "2"))
 RETENTION_CRON = os.getenv("RETENTION_CRON", "17 3 * * *")        # 5 字段 cron
 
 # ---- Phase 3：告警 / 任务 ----

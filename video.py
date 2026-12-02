@@ -7,6 +7,7 @@ from typing import Callable, Dict, Iterator, Optional, Set, Tuple
 import config
 import cv2
 import numpy as np
+import vst
 
 log = logging.getLogger("traffic.video")
 STREAM_PREFIXES = ("http://", "https://", "rtsp://", "rtmp://", "tcp://", "udp://")
@@ -68,7 +69,7 @@ def open_capture(
     """设置网络超时；取消时返回 None，不预读丢弃首帧。"""
     if _is_cancelled(cancelled):
         return None
-    path = normalize_stream_url(path)
+    path = vst.resolve_stream_uri(normalize_stream_url(path))
     if is_stream_path(path):
         if config.USE_GSTREAMER and getattr(cv2, "CAP_GSTREAMER", None) is not None:
             cap = None
@@ -159,7 +160,7 @@ class SharedStreamReader:
     WANTED_TTL_SEC = 10.0
 
     def __init__(self, path: str):
-        self.path = normalize_stream_url(path)
+        self.path = vst.resolve_stream_uri(normalize_stream_url(path))
         self._cond = threading.Condition()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -385,7 +386,7 @@ class SharedStreamReader:
 
 
 def acquire_stream_reader(path: str, *, full_rate=False) -> SharedStreamReader:
-    key = normalize_stream_url(path)
+    key = vst.resolve_stream_uri(normalize_stream_url(path))
     with _readers_lock:
         reader = _readers.get(key)
         if reader is None:

@@ -1,4 +1,4 @@
-const { createApp, h, ref, reactive, computed, onMounted, onBeforeUnmount } = Vue;
+const { createApp, h, ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } = Vue;
 
 createApp({
   components: { SafetyStream: window.SafetyStream, MultiStreamInference: window.MultiStreamInference, IdentityAnalysis: window.IdentityAnalysis },
@@ -40,6 +40,7 @@ createApp({
       ] },
       { k: "gallery", t: "底库管理", icon: "📦" },
       { title: "分析工具", icon: "📈", children: [
+        { k: "camera-test", t: "VST 摄像机预览" },
         { k: "reports", t: "报表中心" },
         { k: "benchmark", t: "准确率评测" },
         { k: "stress", t: "压力测试" },
@@ -51,7 +52,7 @@ createApp({
         { k: "storage", t: "存储管理" },
       ] },
     ];
-    const _tabTitle = { dashboard: "首页大屏", sources: "数据源管理", safety: "逐帧安全巡检", multistream: "多路视频推理", identity: "人物身份分析", presets: "智能体库", "det-tasks": "零样本任务", filters: "误报优化", runs: "运行记录", alerts: "告警中心", review: "复审任务", gallery: "底库管理", samples: "样本回流", reports: "报表中心", benchmark: "准确率评测", stress: "压力测试", emergency: "应急指挥", users: "用户管理", audit: "审计日志", storage: "存储管理" };
+    const _tabTitle = { dashboard: "首页大屏", sources: "数据源管理", "camera-test": "VST 摄像机预览", safety: "逐帧安全巡检", multistream: "多路视频推理", identity: "人物身份分析", presets: "智能体库", "det-tasks": "零样本任务", filters: "误报优化", runs: "运行记录", alerts: "告警中心", review: "复审任务", gallery: "底库管理", samples: "样本回流", reports: "报表中心", benchmark: "准确率评测", stress: "压力测试", emergency: "应急指挥", users: "用户管理", audit: "审计日志", storage: "存储管理" };
     function badgeFor(k) {
       if (k === "alerts") return alertStats.active || 0;
       if (k === "review") return rvStats.pending || 0;
@@ -95,6 +96,80 @@ createApp({
       if (!sources.length && recentUploadVideo.value) sources.push(recentUploadVideo.value);
       return Array.from({ length: 4 }, (_, index) => sources[index] || { id: "", name: "" });
     });
+    const vstVideoPlayers = new Map();
+    let vstVideoSyncGeneration = 0;
+    function dashboardVstStreamId(source) {
+      if (!source || String(source.kind || "").toLowerCase() !== "rtsp") return "";
+      try {
+        const path = new URL(source.uri || "").pathname;
+        const match = path.match(/^\/live\/([a-z0-9-]+)$/i);
+        return match ? match[1] : "";
+      } catch (_) {
+        return "";
+      }
+    }
+    function stopVstVideoPlayers() {
+      vstVideoSyncGeneration += 1;
+      for (const player of vstVideoPlayers.values()) {
+        if (player.startTimer) window.clearTimeout(player.startTimer);
+        player.client.stop(true);
+      }
+      vstVideoPlayers.clear();
+    }
+    function syncVstVideoPlayers() {
+      const generation = ++vstVideoSyncGeneration;
+      nextTick(() => {
+        if (generation !== vstVideoSyncGeneration) return;
+        const videos = Array.from(document.querySelectorAll(".vst-webrtc-video[data-vst-stream-id]"))
+          .filter(video => {
+            const scope = video.dataset.vstView;
+            if (scope === "source-preview") return view.value === "sources" && previewDlg.value;
+            return scope === view.value;
+          });
+        const desired = new Map(videos.map(video => [video.dataset.playerKey, video]));
+        for (const [playerKey, player] of vstVideoPlayers) {
+          const video = desired.get(playerKey);
+          if (video === player.video && video.dataset.vstStreamId === player.streamId) {
+            if (player.startTimer) window.clearTimeout(player.startTimer);
+            player.startTimer = null;
+            continue;
+          }
+          if (player.startTimer) window.clearTimeout(player.startTimer);
+          player.client.stop(true);
+          vstVideoPlayers.delete(playerKey);
+        }
+
+        const pending = [];
+        for (const [playerKey, video] of desired) {
+          const existing = vstVideoPlayers.get(playerKey);
+          if (existing) {
+            if (!existing.started) pending.push(existing);
+            continue;
+          }
+          const streamId = video.dataset.vstStreamId;
+          const client = window.VSTWebRTCPlayer.create(video, streamId, (message, isError) => {
+            const sourceId = video.dataset.sourceId || playerKey;
+            if (isError) dashboardVideoErrors[sourceId] = message;
+            else if (message === "连接中" || message === "在线" || message === "等待视频") delete dashboardVideoErrors[sourceId];
+          });
+          const player = { video, streamId, client, startTimer: null, started: false };
+          vstVideoPlayers.set(playerKey, player);
+          pending.push(player);
+        }
+        pending.forEach((player, index) => {
+          player.startTimer = window.setTimeout(() => {
+            player.startTimer = null;
+            if (generation !== vstVideoSyncGeneration || !player.video.isConnected) {
+              syncVstVideoPlayers();
+              return;
+            }
+            player.started = true;
+            player.client.start();
+          }, index * 700);
+        });
+      });
+    }
+    watch([view, dashboardMonitorSources], syncVstVideoPlayers, { flush: "post" });
     const srcDlg = ref(false);
     const sourceKindOptions = [
       { label: "RTSP 摄像头", value: "rtsp" },
@@ -226,7 +301,7 @@ createApp({
                avg: lat.length ? (lat.reduce((a, b) => a + b, 0) / lat.length / 1000).toFixed(1) : null };
     });
     function toggleVlmGroup(g) { if (g.items.length > 1) vlmLogOpen[g.id] = !vlmLogOpen[g.id]; }
-    const taskMedia = reactive({ localUrl: "", nativeUrl: "", proxyUrl: "" });
+    const taskMedia = reactive({ localUrl: "", nativeUrl: "", proxyUrl: "", vstStreamId: "" });
     let taskTimer = null;
     let taskPollSeq = 0;
     let taskGeneration = 0;
@@ -292,11 +367,17 @@ createApp({
     function setTaskMedia(row) {
       taskMedia.localUrl = localVideoUrl(row);
       taskMedia.nativeUrl = nativeVideoUrl(row);
+      const source = row && sourcesItems.value.find(item => String(item.id) === String(row.source_id));
+      const streamUri = source && source.uri || row && row.file_path || "";
+      const streamKind = source && source.kind || (/^rtsp:\/\//i.test(streamUri) ? "rtsp" : "");
+      taskMedia.vstStreamId = (!taskMedia.localUrl && !taskMedia.nativeUrl)
+        ? dashboardVstStreamId({ kind: streamKind, uri: streamUri }) : "";
       taskMedia.proxyUrl = (!taskMedia.localUrl && !taskMedia.nativeUrl && row && row.source_id) ? "/api/sources/" + row.source_id + "/stream" : "";
     }
     const previewNonce = ref(Date.now());
     const previewDlg = ref(false);
     const previewSrc = ref(null);
+    watch([view, () => taskMedia.vstStreamId, previewDlg, () => previewSrc.value && previewSrc.value.id], syncVstVideoPlayers, { flush: "post" });
     function refreshPreview() { previewNonce.value = Date.now(); }
     function openPreview(row) { previewSrc.value = row; previewDlg.value = true; }
     const geoSources = computed(() => (dash.value.source_cards || []).filter(s => Number.isFinite(Number(s.lng)) && Number.isFinite(Number(s.lat))));
@@ -1521,6 +1602,7 @@ createApp({
     }
     function stopAll() {
       taskSessionGeneration += 1;
+      stopVstVideoPlayers();
       stopTaskPoll();
       taskListGeneration += 1;
       if (taskListController) { taskListController.abort(); taskListController = null; }
@@ -1529,13 +1611,24 @@ createApp({
       uploading.value = false;
       stopNotifPoll(); stopClock(); stopEmergencyPoll(); destroyAmap();
     }
-    onMounted(() => { mobileNavigation.addEventListener('change', closeMobileNavigation); startClock(); boot(); });
-    onBeforeUnmount(() => { mobileNavigation.removeEventListener('change', closeMobileNavigation); taskUnmounted = true; stopAll(); });
+    onMounted(() => {
+      mobileNavigation.addEventListener('change', closeMobileNavigation);
+      window.addEventListener('pagehide', stopVstVideoPlayers);
+      startClock();
+      syncVstVideoPlayers();
+      boot();
+    });
+    onBeforeUnmount(() => {
+      mobileNavigation.removeEventListener('change', closeMobileNavigation);
+      window.removeEventListener('pagehide', stopVstVideoPlayers);
+      taskUnmounted = true;
+      stopAll();
+    });
 
     return {
       rvStats, loadBenchmarkInfo, vlmRawOpen, vlmLogOpen, vlmSummary, vlmTag, vlmLogGroups, vlmLogStats, toggleVlmGroup,
       authed, authDisabled, user, loginForm, cfg, currentClock, view, menuTree, sidebarCollapsed, openTabs, dash,
-      dashboardMapMode, dashboardMonitorSources, dashboardVideoErrors, onDashboardVideoError, aiQuestion, aiAnswer, amapEl, amapReady, amapLoading, amapError, hasGeoSources, hasSourceLngLat, mapFallbackTiles, mapHeatPoints, tileFallbackReady, onTileFallbackLoad, onTileFallbackError, tilePointStyle, heatPointStyle,
+      dashboardMapMode, dashboardMonitorSources, dashboardVstStreamId, dashboardVideoErrors, onDashboardVideoError, aiQuestion, aiAnswer, amapEl, amapReady, amapLoading, amapError, hasGeoSources, hasSourceLngLat, mapFallbackTiles, mapHeatPoints, tileFallbackReady, onTileFallbackLoad, onTileFallbackError, tilePointStyle, heatPointStyle,
       sourcesItems, srcDlg, srcForm, srcEditing, previewNonce, previewDlg, previewSrc, refreshPreview, openPreview,
       detTasks, taskDlg, taskForm, objectPresets, runDlg, runForm, uploadTask, uiProfile, persistUploadTask, sourceKindOptions, cameraSampleUrl,
       presetsItems, filterRules, filterStats, filterDlg, filterForm,

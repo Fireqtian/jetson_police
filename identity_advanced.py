@@ -11,6 +11,8 @@ import time
 
 import cv2
 import numpy as np
+import video
+import vst
 
 from identity_backends import advanced_root, MODEL_NAMES, native_available
 from identity_pipeline import check_cancel, finalize
@@ -205,12 +207,15 @@ def analyze(source, directory, options, update, cancelled):
         raise ValueError('不支持的跟踪模型')
     if not native_available(model):
         raise RuntimeError(MODEL_NAMES[model]+' 的权重或隔离依赖尚未准备完成')
-    source, directory = Path(source).resolve(), Path(directory).resolve()
+    source = vst.resolve_stream_uri(str(source))
+    if not video.is_stream_path(source):
+        source = Path(source).resolve()
+    directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     import shutil
     if not shutil.which('ffmpeg'):
         raise RuntimeError('缺少 ffmpeg')
-    capture = cv2.VideoCapture(str(source))
+    capture = video.open_capture(str(source))
     try:
         if not capture.isOpened():
             raise ValueError('无法打开录像')

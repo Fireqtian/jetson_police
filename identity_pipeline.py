@@ -10,6 +10,8 @@ import time
 
 import cv2
 import numpy as np
+import video
+import vst
 
 from identity_linking import Collector, link_tracklets
 from identity_models import PersonTracker, ReID
@@ -133,10 +135,12 @@ def analyze(source, directory, options, update, cancelled=lambda: False, detecto
     began = time.monotonic()
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    source = Path(source)
+    source = vst.resolve_stream_uri(str(source))
+    if not video.is_stream_path(source):
+        source = Path(source)
     if shutil.which('ffmpeg') is None:
         raise RuntimeError('缺少 ffmpeg，无法生成浏览器可播放的标注视频')
-    capture = cv2.VideoCapture(str(source))
+    capture = video.open_capture(str(source))
     if not capture.isOpened():
         raise ValueError('无法打开录像')
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -242,7 +246,7 @@ def finalize(source, directory, options, update, cancelled, *, fps, frame_index,
         for index, point in enumerate(person['evidence_points']):
             evidence_frames.setdefault(point['frame'], []).append((person, index, point))
         person['evidence'] = []
-    capture = cv2.VideoCapture(str(source))
+    capture = video.open_capture(str(source))
     scale = min(1., 1280 / max(width, height))
     size = (max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2))
     writer = cv2.VideoWriter(str(directory / 'preview.avi'), cv2.VideoWriter_fourcc(*'MJPG'), sample_fps, size)

@@ -12,6 +12,9 @@ import subprocess
 import threading
 import time
 import uuid
+from urllib.error import HTTPError, URLError
+from urllib.parse import unquote, urlsplit
+from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -43,6 +46,7 @@ import yolo_detector
 from escalation import LEVEL_COLOR, LEVEL_LABEL
 from prompts import EVENT_COLOR, EVENT_TYPES
 import video
+import vst
 from video import normalize_stream_url
 
 logging.basicConfig(
@@ -58,6 +62,13 @@ _stream_viewers = 0
 _stream_lock = threading.Lock()
 _video_viewers = 0
 _video_lock = threading.Lock()
+_camera_test_urls = {}
+_camera_test_lock = threading.Lock()
+
+
+@app.exception_handler(vst.VSTResolutionError)
+async def vst_resolution_error(request: Request, exc: vst.VSTResolutionError):
+    return JSONResponse({"detail": str(exc)}, status_code=503)
 
 
 # ---------------- 中间件：鉴权 + actor 注入 ----------------
@@ -236,6 +247,10 @@ def source_stream(sid: str):
     src = db.get_source(sid)
     if not src:
         raise HTTPException(404, "数据源不存在")
+    try:
+        src["uri"] = vst.resolve_stream_uri(normalize_stream_url(src["uri"]))
+    except vst.VSTResolutionError as exc:
+        raise HTTPException(503, str(exc)) from exc
     with _stream_lock:
         if _stream_viewers >= config.STREAM_MAX_VIEWERS:
             raise HTTPException(429, "预览并发已达上限")
@@ -293,13 +308,126 @@ def source_stream(sid: str):
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
-@app.get("/api/sources/{sid}/video")
-def source_video(sid: str):
-    """Transcode a source into browser-playable fragmented MP4 for a video element."""
+@app.get("/api/camera-test/streams")
+def camera_test_streams():
+    """Legacy diagnostic endpoint; expose VST proxy URLs, never camera credentials."""
+    status_code, payload, _ = _vst_request("GET", "live/streams")
+    if status_code != 200:
+        raise HTTPException(status_code, "VST 未能返回直播流列表")
+    try:
+        groups = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(502, "VST 返回了无法解析的直播流列表") from exc
+    items, resolved = [], {}
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, dict):
+            continue
+        for streams in group.values():
+            for stream in streams if isinstance(streams, list) else []:
+                name = unquote(str(stream.get("name") or ""))
+                if not name.startswith(("摄像机1-", "摄像机2-")):
+                    continue
+                camera, channel = name.split("-", 1)
+                if channel not in ("主码流", "子码流") or not stream.get("url"):
+                    continue
+                camera_index = camera[-1]
+                channel_key = "main" if channel == "主码流" else "sub"
+                stream_key = f"camera-{camera_index}-{channel_key}"
+                resolved[stream_key] = str(stream["url"])
+                items.append({"id": stream_key, "camera": camera, "channel": channel,
+                              "path": urlsplit(stream["url"]).path, "rtsp_url": str(stream["url"])})
+    with _camera_test_lock:
+        _camera_test_urls.clear()
+        _camera_test_urls.update(resolved)
+    return {"items": items}
+
+
+_vst_api_base = os.getenv("VST_API_BASE_URL", "http://127.0.0.1:30000/api/v1").rstrip("/")
+_vst_preview_routes = {
+    ("GET", "live/iceServers"),
+    ("GET", "live/iceCandidate"),
+    ("GET", "live/stream/stats"),
+    ("POST", "live/stream/start"),
+    ("POST", "live/iceCandidate"),
+    ("POST", "live/stream/stop"),
+}
+
+
+def _vst_request(method: str, api_path: str, query: str = "", body: bytes | None = None, stream_id: str = ""):
+    target = f"{_vst_api_base}/{api_path}"
+    if query:
+        target += f"?{query}"
+    headers = {"Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if stream_id:
+        headers["streamId"] = stream_id
+    req = UrlRequest(target, data=body, headers=headers, method=method)
+    try:
+        with urlopen(req, timeout=20) as resp:
+            return resp.status, resp.read(), resp.headers.get("Content-Type", "application/json")
+    except HTTPError as exc:
+        return exc.code, exc.read(), exc.headers.get("Content-Type", "application/json")
+    except URLError as exc:
+        raise HTTPException(502, f"VST 接口暂不可用：{exc.reason}") from exc
+
+
+@app.get("/api/vst/streams")
+def vst_preview_streams():
+    status_code, payload, content_type = _vst_request("GET", "live/streams")
+    if status_code != 200:
+        raise HTTPException(status_code, "VST 未能返回直播流列表")
+    try:
+        groups = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(502, "VST 返回了无法解析的直播流列表") from exc
+
+    items = []
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, dict):
+            continue
+        for streams in group.values():
+            if not isinstance(streams, list):
+                continue
+            for stream in streams:
+                name = unquote(str(stream.get("name") or ""))
+                if not name.startswith(("摄像机1-", "摄像机2-")):
+                    continue
+                metadata = stream.get("metadata") or {}
+                items.append({
+                    "stream_id": str(stream.get("streamId") or ""),
+                    "name": name,
+                    "codec": str(metadata.get("codec") or ""),
+                    "resolution": str(metadata.get("resolution") or ""),
+                    "source_fps": str(metadata.get("framerate") or ""),
+                })
+    order = {"摄像机1-主码流": 0, "摄像机1-子码流": 1, "摄像机2-主码流": 2, "摄像机2-子码流": 3}
+    items.sort(key=lambda item: order.get(item["name"], 99))
+    return {"items": items}
+
+
+@app.api_route("/api/vst/proxy/{api_path:path}", methods=["GET", "POST"])
+async def vst_preview_proxy(api_path: str, request: Request):
+    method = request.method.upper()
+    if (method, api_path) not in _vst_preview_routes:
+        raise HTTPException(404, "不支持的 VST 预览接口")
+    stream_id = request.headers.get("streamid", "")
+    if stream_id and any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in stream_id):
+        raise HTTPException(400, "无效的 VST streamId")
+    body = await request.body() if method == "POST" else None
+    status_code, payload, content_type = await run_in_threadpool(
+        _vst_request, method, api_path, request.url.query, body, stream_id
+    )
+    return Response(content=payload, status_code=status_code, media_type=content_type.split(";", 1)[0])
+
+
+def _video_stream_response(uri: str, source_label: str, output_fps: int | None = None):
+    """Transcode an RTSP source into browser-playable fragmented MP4."""
     global _video_viewers
-    src = db.get_source(sid)
-    if not src:
-        raise HTTPException(404, "数据源不存在")
+    try:
+        uri = vst.resolve_stream_uri(normalize_stream_url(uri))
+    except vst.VSTResolutionError as exc:
+        raise HTTPException(503, str(exc)) from exc
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise HTTPException(503, "服务器未安装 ffmpeg，无法播放视频流")
@@ -309,12 +437,12 @@ def source_video(sid: str):
         _video_viewers += 1
 
     edge = max(256, int(config.STREAM_PREVIEW_MAX_EDGE))
-    fps = max(1, min(15, int(config.STREAM_PREVIEW_FPS)))
+    fps = max(1, min(30, int(output_fps or config.STREAM_PREVIEW_FPS)))
     process = None
     try:
         process = subprocess.Popen(
             [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-             "-fflags", "nobuffer", "-flags", "low_delay", "-i", src["uri"],
+             "-fflags", "nobuffer", "-flags", "low_delay", "-i", uri,
              "-an", "-vf", f"fps={fps},scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease",
              "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
              "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-sc_threshold", "0",
@@ -338,7 +466,7 @@ def source_video(sid: str):
             first_data.extend(chunk)
         first_chunk = bytes(first_data)
     except HTTPException:
-        log.warning("视频预览未能启动 source_id=%s detail=%s", sid, "首段视频数据超时或视频源不可用")
+        log.warning("视频预览未能启动 source=%s detail=%s", source_label, "首段视频数据超时或视频源不可用")
         if process is not None:
             if process.poll() is None:
                 process.kill()
@@ -349,7 +477,7 @@ def source_video(sid: str):
             _video_viewers = max(0, _video_viewers - 1)
         raise
     except Exception as exc:
-        log.warning("视频预览转码启动失败 source_id=%s error=%s", sid, type(exc).__name__)
+        log.warning("视频预览转码启动失败 source=%s error=%s", source_label, type(exc).__name__)
         if process is not None:
             if process.poll() is None:
                 process.kill()
@@ -384,6 +512,24 @@ def source_video(sid: str):
                 _video_viewers = max(0, _video_viewers - 1)
 
     return StreamingResponse(gen(), media_type="video/mp4", headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+
+
+@app.get("/api/camera-test/streams/{stream_id}/video")
+def camera_test_video(stream_id: str):
+    with _camera_test_lock:
+        uri = _camera_test_urls.get(stream_id)
+    if not uri:
+        raise HTTPException(404, "测试视频流不存在；请刷新诊断页")
+    return _video_stream_response(uri, stream_id, output_fps=25)
+
+
+@app.get("/api/sources/{sid}/video")
+def source_video(sid: str):
+    """Transcode a source into browser-playable fragmented MP4 for a video element."""
+    src = db.get_source(sid)
+    if not src:
+        raise HTTPException(404, "数据源不存在")
+    return _video_stream_response(src["uri"], sid)
 
 
 @app.delete("/api/sources/{sid}")
