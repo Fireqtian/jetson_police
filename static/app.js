@@ -41,6 +41,7 @@ createApp({
       { k: "gallery", t: "底库管理", icon: "📦" },
       { title: "分析工具", icon: "📈", children: [
         { k: "camera-test", t: "VST 摄像机预览" },
+        { k: "hw-decode-test", t: "摄像机直连硬解测试" },
         { k: "reports", t: "报表中心" },
         { k: "benchmark", t: "准确率评测" },
         { k: "stress", t: "压力测试" },
@@ -52,7 +53,7 @@ createApp({
         { k: "storage", t: "存储管理" },
       ] },
     ];
-    const _tabTitle = { dashboard: "首页大屏", sources: "数据源管理", "camera-test": "VST 摄像机预览", safety: "逐帧安全巡检", multistream: "多路视频推理", identity: "人物身份分析", presets: "智能体库", "det-tasks": "零样本任务", filters: "误报优化", runs: "运行记录", alerts: "告警中心", review: "复审任务", gallery: "底库管理", samples: "样本回流", reports: "报表中心", benchmark: "准确率评测", stress: "压力测试", emergency: "应急指挥", users: "用户管理", audit: "审计日志", storage: "存储管理" };
+    const _tabTitle = { dashboard: "首页大屏", sources: "数据源管理", "camera-test": "VST 摄像机预览", "hw-decode-test": "摄像机直连硬解测试", safety: "逐帧安全巡检", multistream: "多路视频推理", identity: "人物身份分析", presets: "智能体库", "det-tasks": "零样本任务", filters: "误报优化", runs: "运行记录", alerts: "告警中心", review: "复审任务", gallery: "底库管理", samples: "样本回流", reports: "报表中心", benchmark: "准确率评测", stress: "压力测试", emergency: "应急指挥", users: "用户管理", audit: "审计日志", storage: "存储管理" };
     function badgeFor(k) {
       if (k === "alerts") return alertStats.active || 0;
       if (k === "review") return rvStats.pending || 0;
@@ -343,10 +344,6 @@ createApp({
     const emStream = reactive({ startedAt: 0, firstTokenAt: 0, chars: 0, controller: null, error: "" });
     let emSituationTimer = null;
     const EM_SECTIONS = ["事件概述", "响应定级", "指挥架构", "预警发布", "处置行动方案", "资源调度方案", "信息报送与新闻发布", "风险提示与注意事项", "依据引用"];
-    const botOpen = ref(false);
-    const botMessages = ref([]);
-    const botInput = ref("");
-    const botLoading = ref(false);
     const usersItems = ref([]), userDlg = ref(false), userForm = reactive({ username: "", password: "", role: "viewer", enabled: true });
 
     // helpers
@@ -1421,17 +1418,6 @@ createApp({
       const r = await api("/api/emergency/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ alert_id: emergencyForm.alert_id }) });
       const d = await r.json(); d.ok ? ElementPlus.ElMessage.success("已推送") : ElementPlus.ElMessage.warning(d.message || "未推送");
     }
-    async function askBot(q) {
-      q = (q || "").trim(); if (!q || botLoading.value) return;
-      botMessages.value.push({ role: "user", text: q }); botInput.value = ""; botLoading.value = true;
-      try {
-        const r = await api("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
-        const d = await r.json();
-        botMessages.value.push({ role: "bot", text: d.answer || "（无回复）" });
-      } catch (e) { botMessages.value.push({ role: "bot", text: "机器人暂时无法响应" }); }
-      finally { botLoading.value = false; }
-    }
-    function sendBot() { askBot(botInput.value); }
     async function generateEmergencyPlan(override) {
       if (emergencyPlanLoading.value) return null;
       const payload = Object.assign({
@@ -1639,7 +1625,7 @@ createApp({
       notifDrawer, notifications, unread,
       sampleItems, sampleStats, exporting, exports, auditItems, storage,
       report, reportDoc, benchmarkInfo, benchmarkResult, benchmarkRunning, stressForm, stressResult, stressRunning,
-      emergency, emergencyForm, emergencyExecute, emergencyPlan, emergencyPlanLoading, emergencyRun, emergencySections, emergencyPlanCards, emSituation, emStream, emNow, emSectionProgress, emRunSteps, fmtAgo, selectEmergencyAlert, cancelEmergencyPlan, cancelEmergencyRun, botOpen, botMessages, botInput, botLoading, askBot, sendBot, usersItems, userDlg, userForm,
+      emergency, emergencyForm, emergencyExecute, emergencyPlan, emergencyPlanLoading, emergencyRun, emergencySections, emergencyPlanCards, emSituation, emStream, emNow, emSectionProgress, emRunSteps, fmtAgo, selectEmergencyAlert, cancelEmergencyPlan, cancelEmergencyRun, usersItems, userDlg, userForm,
       isActive, statusText, statusType, evtColor, lvlColor, lvlLabel, revColor, revLabel, fmtTs, fmtDur, fmtArr,
       snapshotUrl, alertStatusLabel, alertStatusType,
       doLogin, doLogout, switchView, openMultistreamRun, onMenuSelect, closeTab, badgeFor,

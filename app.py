@@ -28,6 +28,7 @@ import benchmark
 import config
 import db
 import emergency_plan
+import hw_decode_test
 import executor
 import presets
 import reports
@@ -130,6 +131,7 @@ def _startup() -> None:
 def _shutdown() -> None:
     identity_api.shutdown()
     stream_api.shutdown()
+    hw_decode_test.stop_all()
     worker.shutdown()
     vlm.shutdown()
     notifier.shutdown()
@@ -340,6 +342,59 @@ def camera_test_streams():
         _camera_test_urls.clear()
         _camera_test_urls.update(resolved)
     return {"items": items}
+
+
+@app.get("/api/hw-decode-test/streams")
+def hardware_decode_test_streams():
+    try:
+        return {"items": hw_decode_test.list_streams()}
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/hw-decode-test/sessions")
+def start_hardware_decode_test(payload: dict):
+    try:
+        return hw_decode_test.start_session(str(payload.get("stream_id") or ""))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc.args[0])) from exc
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get("/api/hw-decode-test/sessions/{session_id}")
+def hardware_decode_test_status(session_id: str):
+    session = hw_decode_test.get_session(session_id)
+    if session is None:
+        raise HTTPException(404, "硬解测试会话不存在或已关闭")
+    return session.status()
+
+
+@app.get("/api/hw-decode-test/sessions/{session_id}/mjpeg")
+def hardware_decode_test_mjpeg(session_id: str):
+    session = hw_decode_test.get_session(session_id)
+    if session is None:
+        raise HTTPException(404, "硬解测试会话不存在或已关闭")
+
+    def gen():
+        sequence = 0
+        while True:
+            next_sequence, jpeg, ended = session.wait_frame(sequence, timeout=5.0)
+            if jpeg is not None and next_sequence > sequence:
+                sequence = next_sequence
+                yield b"--frame\r\nContent-Type: image/jpeg\r\nCache-Control: no-store\r\n\r\n" + jpeg + b"\r\n"
+            if ended:
+                break
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame",
+                             headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+
+
+@app.delete("/api/hw-decode-test/sessions/{session_id}")
+def stop_hardware_decode_test(session_id: str):
+    if not hw_decode_test.stop_session(session_id):
+        raise HTTPException(404, "硬解测试会话不存在或已关闭")
+    return {"ok": True}
 
 
 _vst_api_base = os.getenv("VST_API_BASE_URL", "http://127.0.0.1:30000/api/v1").rstrip("/")

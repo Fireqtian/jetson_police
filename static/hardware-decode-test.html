@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>摄像机直连硬解测试</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; background: #08111f; color: #e5edf7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; padding: 18px; }
+    header, .note { max-width: 1500px; margin: 0 auto 14px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    h1 { margin: 0 0 4px; font-size: 21px; }
+    .sub, .note { color: #91a4bd; font-size: 13px; line-height: 1.6; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button { border: 1px solid #315073; border-radius: 8px; padding: 8px 12px; color: #e5edf7; background: #13243a; cursor: pointer; }
+    button:hover { background: #1c3552; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .grid { max-width: 1500px; margin: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card { min-width: 0; overflow: hidden; border: 1px solid #263b55; border-radius: 12px; background: #101c2b; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; }
+    .name { font-weight: 650; }
+    .source { margin-top: 4px; color: #91a4bd; font: 11px/1.45 ui-monospace, monospace; }
+    .screen { aspect-ratio: 16 / 9; display: grid; place-items: center; background: #03070c; color: #8393a8; }
+    .screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .screen .message { padding: 16px; text-align: center; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 11px 14px 13px; border-top: 1px solid #263b55; }
+    .metric { min-width: 0; color: #91a4bd; font-size: 12px; }
+    .metric b { display: block; overflow: hidden; margin-top: 3px; color: #dce8f6; font: 600 14px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+    .error { color: #fca5a5 !important; }
+    .note { margin-top: 14px; }
+    @media (max-width: 760px) { body { padding: 12px; } header { align-items: flex-start; flex-direction: column; } .grid { grid-template-columns: 1fr; } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>摄像机直连硬解测试</h1>
+      <div class="sub" id="page-status">正在读取摄像机直连流配置…</div>
+    </div>
+    <div class="actions">
+      <button id="start-all" type="button">开启全部</button>
+      <button id="stop-all" type="button">关闭全部</button>
+    </div>
+  </header>
+  <main class="grid" id="grid"></main>
+  <p class="note">此页从 Jetson 直接连接摄像机 RTSP 地址，不经过 VST 的 RTSP/WebRTC 代理。GStreamer 解码后将帧转成 JPEG 显示；“解码器”会显示实际选中的插件（例如 nvv4l2decoder）。摄像机账号信息只保留在后端，不会发送到浏览器。</p>
+  <template id="card-template">
+    <article class="card">
+      <div class="card-head">
+        <div><div class="name"></div><div class="source"></div></div>
+        <button class="switch" type="button">开启</button>
+      </div>
+      <div class="screen"><div class="message">点击开启直连硬解</div><img hidden alt="硬件解码预览画面"></div>
+      <div class="metrics">
+        <div class="metric">解码器<b class="decoder">—</b></div>
+        <div class="metric">后端帧率<b class="fps">—</b></div>
+        <div class="metric">输入分辨率<b class="resolution">—</b></div>
+        <div class="metric">状态<b class="state">待机</b></div>
+      </div>
+    </article>
+  </template>
+  <script>
+    (() => {
+      const grid = document.querySelector('#grid');
+      const pageStatus = document.querySelector('#page-status');
+      const slots = [];
+      let batchGeneration = 0;
+      const wait = ms => new Promise(resolve => window.setTimeout(resolve, ms));
+
+      async function api(url, options = {}) {
+        const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options });
+        const text = await response.text();
+        let data;
+        try { data = text ? JSON.parse(text) : {}; } catch (_) { data = text; }
+        if (!response.ok) {
+          const reason = data && (data.detail || data.error_message || data.error) || `HTTP ${response.status}`;
+          throw new Error(reason);
+        }
+        return data;
+      }
+
+      function setState(slot, value, isError = false) {
+        slot.state.textContent = value;
+        slot.state.classList.toggle('error', isError);
+        if (isError) slot.message.textContent = value;
+      }
+
+      async function poll(slot) {
+        if (!slot.sessionId) return;
+        try {
+          const data = await api(`/api/hw-decode-test/sessions/${encodeURIComponent(slot.sessionId)}`);
+          slot.decoder.textContent = data.decoder || '等待协商';
+          slot.fps.textContent = `${Number(data.fps || 0).toFixed(1)} FPS`;
+          slot.resolution.textContent = data.width && data.height ? `${data.width}×${data.height}` : '等待首帧';
+          if (data.status === 'failed') {
+            setState(slot, data.error || '读取失败', true);
+            clearInterval(slot.pollTimer);
+            slot.pollTimer = null;
+          } else if (data.status === 'running') {
+            setState(slot, '运行中');
+          } else {
+            setState(slot, data.status === 'connecting' ? '连接中' : data.status);
+          }
+        } catch (error) {
+          setState(slot, error.message, true);
+          clearInterval(slot.pollTimer);
+          slot.pollTimer = null;
+        }
+      }
+
+      async function start(slot) {
+        if (slot.sessionId) return;
+        slot.button.disabled = true;
+        slot.button.textContent = '连接中…';
+        slot.image.hidden = false;
+        slot.message.hidden = true;
+        slot.decoder.textContent = '等待解码器';
+        slot.fps.textContent = '采集中…';
+        slot.resolution.textContent = '等待首帧';
+        setState(slot, '连接中');
+        try {
+          const session = await api('/api/hw-decode-test/sessions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ stream_id: slot.item.id }),
+          });
+          slot.sessionId = session.id;
+          slot.image.src = `/api/hw-decode-test/sessions/${encodeURIComponent(session.id)}/mjpeg?ts=${Date.now()}`;
+          slot.pollTimer = window.setInterval(() => poll(slot), 1000);
+          await poll(slot);
+        } catch (error) {
+          slot.image.hidden = true;
+          slot.message.hidden = false;
+          setState(slot, error.message, true);
+        } finally {
+          slot.button.disabled = false;
+          slot.button.textContent = slot.sessionId ? '关闭' : '开启';
+        }
+      }
+
+      async function stop(slot, keepalive = false) {
+        const sessionId = slot.sessionId;
+        slot.sessionId = '';
+        if (slot.pollTimer) clearInterval(slot.pollTimer);
+        slot.pollTimer = null;
+        slot.image.removeAttribute('src');
+        slot.image.hidden = true;
+        slot.message.hidden = false;
+        slot.message.textContent = '点击开启直连硬解';
+        slot.button.disabled = false;
+        slot.button.textContent = '开启';
+        slot.decoder.textContent = '—';
+        slot.fps.textContent = '—';
+        slot.resolution.textContent = '—';
+        setState(slot, '待机');
+        if (sessionId) {
+          try { await api(`/api/hw-decode-test/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE', keepalive }); } catch (_) { }
+        }
+      }
+
+      function createCard(item) {
+        const node = document.querySelector('#card-template').content.firstElementChild.cloneNode(true);
+        const slot = {
+          item, node, image: node.querySelector('img'), message: node.querySelector('.message'),
+          button: node.querySelector('.switch'), decoder: node.querySelector('.decoder'),
+          fps: node.querySelector('.fps'), resolution: node.querySelector('.resolution'),
+          state: node.querySelector('.state'), sessionId: '', pollTimer: null,
+        };
+        node.querySelector('.name').textContent = item.name;
+        node.querySelector('.source').textContent = [item.codec, item.resolution, item.source_fps && `${item.source_fps} FPS`, '直连 RTSP'].filter(Boolean).join(' · ');
+        slot.button.addEventListener('click', () => slot.sessionId ? stop(slot) : start(slot));
+        grid.append(node);
+        slots.push(slot);
+      }
+
+      async function startAll() {
+        const generation = ++batchGeneration;
+        for (const slot of slots) {
+          if (generation !== batchGeneration) return;
+          if (!slot.sessionId) await start(slot);
+          await wait(800);
+        }
+      }
+
+      document.querySelector('#start-all').addEventListener('click', startAll);
+      document.querySelector('#stop-all').addEventListener('click', () => {
+        batchGeneration += 1;
+        slots.forEach(slot => stop(slot));
+      });
+      window.addEventListener('pagehide', () => slots.forEach(slot => stop(slot, true)));
+
+      api('/api/hw-decode-test/streams').then(data => {
+        (data.items || []).forEach(createCard);
+        if (slots.length !== 4) throw new Error(`找到 ${slots.length} 路直连摄像机流，预期为 4 路`);
+        pageStatus.textContent = '4 路摄像机直连流已就绪，正在依次启动 GStreamer 硬解。';
+        startAll();
+      }).catch(error => {
+        pageStatus.textContent = error.message || '读取摄像机直连配置失败';
+        pageStatus.classList.add('error');
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -13,7 +13,7 @@
     name: 'MultiStreamInference',
     emits: ['open-run', 'open-view'],
     setup(_, { emit }) {
-      const sources = ref([]), detTasks = ref([]), config = ref({}), error = ref(''), busy = ref(false);
+      const sources = ref([]), detTasks = ref([]), config = ref({}), error = ref(''), busy = ref(false), previewImage = ref('');
       const slots = reactive(readSavedSlots());
       const previewRefCallbacks = new WeakMap();
       const activeCount = computed(() => slots.filter(slot => ['pending', 'processing'].includes(slot.task?.status)).length);
@@ -158,16 +158,20 @@
       }
       function severityClass(level) { return level ? `sev-${level}` : ''; }
       function snapshotUrl(name) { return name ? `/snapshots/${encodeURIComponent(name)}` : ''; }
-      onMounted(async () => { await loadResources(); timer = setInterval(pollSlots, 2500); });
+      function openSnapshot(name) { previewImage.value = snapshotUrl(name); }
+      function closeSnapshot() { previewImage.value = ''; }
+      function onPreviewKeydown(event) { if (event.key === 'Escape') closeSnapshot(); }
+      onMounted(async () => { window.addEventListener('keydown', onPreviewKeydown); await loadResources(); timer = setInterval(pollSlots, 2500); });
       onBeforeUnmount(() => {
         alive = false;
+        window.removeEventListener('keydown', onPreviewKeydown);
         if (timer) clearInterval(timer);
         slots.forEach(slot => {
           if (slot.previewClient) slot.previewClient.stop(true);
           slot.videoEl?.pause();
         });
       });
-      return { sources, detTasks, config, slots, activeCount, busy, error, sourceFor, taskFor, sourceName, isFile, isActive, statusName, sourcePreview, sourceVstStreamId, previewRef, selectChanged, loadResources, start, startSelected, cancel, clearSlot, openRun, openAlert, openReview, fmtTime, severityClass, snapshotUrl, onPreviewError };
+      return { sources, detTasks, config, slots, activeCount, busy, error, previewImage, sourceFor, taskFor, sourceName, isFile, isActive, statusName, sourcePreview, sourceVstStreamId, previewRef, selectChanged, loadResources, start, startSelected, cancel, clearSlot, openRun, openAlert, openReview, fmtTime, severityClass, snapshotUrl, openSnapshot, closeSnapshot, onPreviewError };
     },
     template: `
       <section class="multi-page">
@@ -187,12 +191,13 @@
           <div v-if="slot.task" class="multi-metrics"><div><b>{{ slot.task.sampled_frames || 0 }}</b><span>抽帧</span></div><div><b>{{ slot.task.edge_checked_frames ?? slot.task.yolo_checked_frames ?? 0 }}</b><span>小模型检查</span></div><div><b>{{ slot.task.vlm_checked_frames || 0 }}</b><span>大模型调用</span></div><div><b>{{ slot.events.length }}</b><span>事件</span></div><div><b>{{ slot.alerts.length }}</b><span>告警</span></div></div>
           <section v-if="slot.task && slot.task.det_task_id === 'safety-stream'" class="multi-stage"><div class="multi-stage-head"><b>场景描述</b><span :data-state="slot.task.scene_description_status || 'idle'">{{ slot.task.scene_description_status === 'ready' ? '已生成' : slot.task.scene_description_status === 'running' ? '分析中' : slot.task.scene_description_status === 'disabled' ? '未启用' : slot.task.scene_description_status === 'failed' ? '失败' : '等待结果' }}</span></div><p>{{ slot.task.scene_description || (slot.task.scene_description_status === 'disabled' ? '大模型未启用。' : slot.task.scene_description_status === 'failed' ? (slot.task.error || '场景描述失败') : '等待场景分析结果') }}</p></section>
           <section v-if="slot.task" class="multi-stage multi-vlm"><div class="multi-stage-head"><b>事件记录</b><span :data-state="slot.task.last_vlm_status || 'idle'">{{ slot.task.last_vlm_status === 'called' ? '已调用' : slot.task.last_vlm_status === 'error' ? '调用异常' : slot.task.last_vlm_status === 'disabled' ? '未启用' : slot.task.last_vlm_status === 'skipped' ? '本轮跳过' : '等待结果' }}</span></div><p>{{ slot.task.last_vlm_output || '等待大模型输出' }}</p><small v-if="slot.task.last_vlm_at">{{ slot.task.last_vlm_event_type }} · {{ slot.task.last_vlm_confidence || '—' }} · {{ slot.task.last_vlm_at }}</small></section>
-          <section v-if="slot.events.length" class="multi-run-events"><div class="multi-events-head">事件与证据 <span>{{ slot.events.length }}</span></div><div v-for="event in slot.events.slice(-3).reverse()" :key="event.id" class="multi-run-event"><img v-if="event.snapshot_path" :src="snapshotUrl(event.snapshot_path)" :alt="event.event_type + ' 证据截图'" loading="lazy"><div><b>{{ event.event_type }} <em v-if="event.severity">{{ event.severity }}</em></b><small>{{ fmtTime(event.timestamp_sec) }} · 置信度 {{ event.confidence || '—' }}</small><p>{{ event.description || '暂无说明' }}</p></div></div></section>
+          <section v-if="slot.events.length" class="multi-run-events"><div class="multi-events-head">事件与证据 <span>{{ slot.events.length }}</span></div><div v-for="event in slot.events.slice(-3).reverse()" :key="event.id" class="multi-run-event"><img v-if="event.snapshot_path" :src="snapshotUrl(event.snapshot_path)" :alt="event.event_type + ' 证据截图，点击查看大图'" title="点击查看大图" role="button" tabindex="0" loading="lazy" @click="openSnapshot(event.snapshot_path)" @keydown.enter="openSnapshot(event.snapshot_path)"><div><b>{{ event.event_type }} <em v-if="event.severity">{{ event.severity }}</em></b><small>{{ fmtTime(event.timestamp_sec) }} · 置信度 {{ event.confidence || '—' }}</small><p>{{ event.description || '暂无说明' }}</p></div></div></section>
           <section v-if="slot.alerts.length" class="multi-alerts"><div class="multi-events-head">已触发告警 <span>{{ slot.alerts.length }}</span></div><div v-for="alert in slot.alerts.slice(0,3)" :key="alert.id" class="multi-alert"><b>{{ alert.severity }} · {{ alert.event_type || alert.title }}</b><span>{{ alert.title }}</span></div></section>
           <p v-if="slot.error" class="multi-error">{{ slot.error }}</p>
           <p v-if="slot.previewError" class="multi-error">{{ slot.previewError }}</p>
           <footer v-if="slot.runId" class="multi-card-actions"><button type="button" @click="openRun(slot)">在运行记录查看完整详情</button><button type="button" @click="openReview">事件复核</button><button type="button" @click="openAlert">告警中心</button></footer>
         </article></div>
+        <Teleport to="body"><div v-if="previewImage" class="multi-image-lightbox" role="dialog" aria-modal="true" aria-label="事件证据大图" @click.self="closeSnapshot"><button type="button" class="multi-image-close" aria-label="关闭大图" @click="closeSnapshot">×</button><img :src="previewImage" alt="事件证据大图" @click.stop></div></Teleport>
       </section>`
   });
 })();

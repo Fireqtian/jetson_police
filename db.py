@@ -572,6 +572,9 @@ def set_event_review(event_id: int, status: str, reviewer: str, comment: str) ->
 def set_event_description(event_id: int, description: str) -> None:
     with _write_lock, _connect() as conn:
         conn.execute("UPDATE traffic_events SET description=? WHERE id=?", (description, event_id))
+        # Real-time safety alerts are created before the asynchronous VLM description returns.
+        # Keep their displayed evidence text in sync with the finalized event description.
+        conn.execute("UPDATE alerts SET message=? WHERE event_id=?", (description, event_id))
 
 
 def set_event_sample(event_id: int, sample_id: int) -> None:

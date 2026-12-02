@@ -49,7 +49,7 @@ STREAM_READER_IDLE_TTL_SEC = float(os.getenv("STREAM_READER_IDLE_TTL_SEC", "20")
 STREAM_STALE_FRAME_SEC = float(os.getenv("STREAM_STALE_FRAME_SEC", "3"))
 VIDEO_OPEN_TIMEOUT_MSEC = int(os.getenv("VIDEO_OPEN_TIMEOUT_MSEC", "5000"))
 VIDEO_READ_TIMEOUT_MSEC = int(os.getenv("VIDEO_READ_TIMEOUT_MSEC", "5000"))
-USE_GSTREAMER = os.getenv("USE_GSTREAMER", "0").lower() in ("1", "true", "yes")
+USE_GSTREAMER = os.getenv("USE_GSTREAMER", "1").lower() in ("1", "true", "yes")
 STREAM_SHARED_READER_ENABLED = os.getenv("STREAM_SHARED_READER_ENABLED", "1").lower() in ("1", "true", "yes")
 STREAM_READER_FPS = float(os.getenv("STREAM_READER_FPS", "8"))
 STREAM_READER_DRAIN_FRAMES = int(os.getenv("STREAM_READER_DRAIN_FRAMES", "0"))
@@ -114,7 +114,7 @@ except Exception:
 
 # ---- 严重度分级（类型集合可在环境变量里改）----
 SEVERITY_HIGH = {x.strip() for x in os.getenv("SEVERITY_HIGH_TYPES", "交通事故,烟火,明火,逆行,刀具,打架斗殴").split(",") if x.strip()}
-SAFETY_OFFLINE_FPS = float(os.getenv("SAFETY_OFFLINE_FPS", "15"))
+SAFETY_OFFLINE_FPS = float(os.getenv("SAFETY_OFFLINE_FPS", "3"))
 KNIFE_PERSON_ZOOM = os.getenv("KNIFE_PERSON_ZOOM", "1").lower() in ("1", "true", "yes")
 KNIFE_ZOOM_MAX_PEOPLE = int(os.getenv("KNIFE_ZOOM_MAX_PEOPLE", "4"))
 KNIFE_ZOOM_MAX_SCALE = float(os.getenv("KNIFE_ZOOM_MAX_SCALE", "4"))

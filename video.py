@@ -1,5 +1,7 @@
 """视频抽帧：固定间隔、带时间戳的生成器。seek 优先，失败回退顺序读。"""
 import logging
+import os
+import sys
 import threading
 import time
 from typing import Callable, Dict, Iterator, Optional, Set, Tuple
@@ -53,14 +55,172 @@ def _gst_pipeline(url: str) -> str:
     quoted_url = url.replace("\\", "\\\\").replace('"', '\\"')
     if url.lower().startswith("rtsp://"):
         return (
-            f'rtspsrc location="{quoted_url}" latency=200 protocols=tcp ! '
-            "decodebin ! nvvidconv ! video/x-raw,format=BGRx ! "
-            "videoconvert ! video/x-raw,format=BGR ! appsink drop=1 max-buffers=1 sync=false"
+            f'rtspsrc location="{quoted_url}" latency=200 protocols=tcp '
+            f'tcp-timeout={config.VIDEO_READ_TIMEOUT_MSEC * 1000} ! '
+            "decodebin name=video_decoder ! nvvidconv ! video/x-raw,format=BGRx ! "
+            "videoconvert ! video/x-raw,format=BGR ! "
+            "appsink name=video_sink drop=true max-buffers=1 sync=false"
         )
     return (
         f'uridecodebin uri="{quoted_url}" ! nvvidconv ! video/x-raw,format=BGRx ! '
-        "videoconvert ! video/x-raw,format=BGR ! appsink drop=1 max-buffers=1 sync=false"
+        "videoconvert ! video/x-raw,format=BGR ! "
+        "appsink name=video_sink drop=true max-buffers=1 sync=false"
     )
+
+
+class GStreamerCapture:
+    """OpenCV-compatible appsink capture using Jetson's GStreamer decoder path."""
+
+    _DECODERS = {"nvv4l2decoder", "avdec_h264", "avdec_h265", "avdec_mpeg4"}
+
+    def __init__(self, path: str):
+        try:
+            import gi
+        except ModuleNotFoundError:
+            # The Jetson system package is installed outside the application venv.
+            dist_package_paths = (
+                f"/usr/lib/python{sys.version_info.major}.{sys.version_info.minor}/dist-packages",
+                "/usr/lib/python3/dist-packages",
+            )
+            for dist_packages in dist_package_paths:
+                if os.path.isdir(dist_packages) and dist_packages not in sys.path:
+                    sys.path.append(dist_packages)
+            import gi
+
+        gi.require_version("Gst", "1.0")
+        gi.require_version("GstVideo", "1.0")
+        from gi.repository import Gst, GstVideo
+
+        self._Gst = Gst
+        self._GstVideo = GstVideo
+        self._pipeline = None
+        self._sink = None
+        self._bus = None
+        self._opened = False
+        self._released = False
+        self._cached_frame = None
+        self._width = self._height = 0
+        self._fps = 0.0
+        self._pos_msec = 0.0
+        self._decoder_names = set()
+        self.last_error = ""
+        Gst.init(None)
+        self._pipeline = Gst.parse_launch(_gst_pipeline(path))
+        self._sink = self._pipeline.get_by_name("video_sink")
+        decoder = self._pipeline.get_by_name("video_decoder")
+        if decoder is not None:
+            decoder.connect("child-added", self._on_decoder_child_added)
+        self._bus = self._pipeline.get_bus()
+        self._opened = self._pipeline.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE
+
+    @property
+    def decoder_name(self) -> str:
+        return ",".join(sorted(self._decoder_names)) if self._decoder_names else "pending"
+
+    def _on_decoder_child_added(self, _parent, child, _name):
+        try:
+            factory = child.get_factory()
+            factory_name = factory.get_name() if factory else ""
+            if factory_name in self._DECODERS:
+                self._decoder_names.add(factory_name)
+            if child.find_property("child-added") is not None:
+                child.connect("child-added", self._on_decoder_child_added)
+        except Exception:
+            pass
+
+    def _collect_bus_error(self):
+        if not self._bus:
+            return
+        message = self._bus.pop_filtered(self._Gst.MessageType.ERROR | self._Gst.MessageType.EOS)
+        if message and message.type == self._Gst.MessageType.ERROR:
+            error, _debug = message.parse_error()
+            self.last_error = f"{error.domain}:{error.code} {error.message}"
+        elif message and message.type == self._Gst.MessageType.EOS:
+            self.last_error = "end-of-stream"
+
+    def _pull_frame(self):
+        timeout_ns = max(1, int(config.VIDEO_READ_TIMEOUT_MSEC)) * self._Gst.MSECOND
+        sample = self._sink.emit("try-pull-sample", timeout_ns)
+        if sample is None:
+            self._collect_bus_error()
+            return False, None
+        caps = sample.get_caps()
+        structure = caps.get_structure(0)
+        self._width = int(structure.get_value("width"))
+        self._height = int(structure.get_value("height"))
+        try:
+            fraction = structure.get_value("framerate")
+            self._fps = float(fraction.num) / max(1, float(fraction.denom))
+        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+            self._fps = 0.0
+        buffer = sample.get_buffer()
+        if buffer.pts != self._Gst.CLOCK_TIME_NONE:
+            self._pos_msec = float(buffer.pts) / self._Gst.MSECOND
+        ok, mapped = buffer.map(self._Gst.MapFlags.READ)
+        if not ok:
+            self.last_error = "GStreamer buffer map failed"
+            return False, None
+        try:
+            info = self._GstVideo.VideoInfo.new_from_caps(caps)
+            stride = int(info.stride[0])
+            offset = int(info.offset[0])
+            rows = np.ndarray((self._height, stride), dtype=np.uint8,
+                               buffer=mapped.data, offset=offset)
+            frame = rows[:, :self._width * 3].reshape(self._height, self._width, 3).copy()
+        except Exception as exc:
+            self.last_error = f"GStreamer frame conversion failed: {type(exc).__name__}"
+            return False, None
+        finally:
+            buffer.unmap(mapped)
+        self.last_error = ""
+        return True, frame
+
+    def isOpened(self) -> bool:
+        return bool(self._opened and not self._released)
+
+    def getBackendName(self) -> str:
+        return "GSTREAMER"
+
+    def get(self, prop: int) -> float:
+        if prop == cv2.CAP_PROP_FRAME_WIDTH:
+            return float(self._width)
+        if prop == cv2.CAP_PROP_FRAME_HEIGHT:
+            return float(self._height)
+        if prop == cv2.CAP_PROP_FPS:
+            return self._fps
+        if prop == cv2.CAP_PROP_POS_MSEC:
+            return self._pos_msec
+        if prop == cv2.CAP_PROP_FRAME_COUNT:
+            return 0.0
+        if prop == cv2.CAP_PROP_BUFFERSIZE:
+            return 1.0
+        return 0.0
+
+    def set(self, _prop: int, _value: float) -> bool:
+        return False
+
+    def grab(self) -> bool:
+        ok, frame = self._pull_frame()
+        self._cached_frame = frame if ok else None
+        return ok
+
+    def read(self):
+        if self._cached_frame is not None:
+            frame, self._cached_frame = self._cached_frame, None
+            return True, frame
+        return self._pull_frame()
+
+    def release(self):
+        if self._released:
+            return
+        self._released = True
+        self._opened = False
+        self._cached_frame = None
+        if self._pipeline is not None:
+            self._pipeline.set_state(self._Gst.State.NULL)
+            self._pipeline = None
+            self._sink = None
+            self._bus = None
 
 
 def open_capture(
@@ -74,12 +234,11 @@ def open_capture(
         if config.USE_GSTREAMER and getattr(cv2, "CAP_GSTREAMER", None) is not None:
             cap = None
             try:
-                cap = cv2.VideoCapture(_gst_pipeline(path), cv2.CAP_GSTREAMER)
+                cap = GStreamerCapture(path)
                 if not _is_cancelled(cancelled) and cap.isOpened():
                     return cap
-            except Exception:
-                # Backend exception messages can contain URL credentials.
-                log.debug("GStreamer open failed, fallback to FFmpeg/default capture")
+            except Exception as exc:
+                log.warning("GStreamer 硬件解码打开失败，回退 FFmpeg（%s）", type(exc).__name__)
             if cap is not None:
                 cap.release()
             if _is_cancelled(cancelled):

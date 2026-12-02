@@ -7,9 +7,9 @@
   <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/logo.svg" />
   <link rel="stylesheet" href="/static/vendor/element-plus.css" />
-  <link rel="stylesheet" href="/static/style.css?v=20261122-dashboard-monitor-errors" />
+  <link rel="stylesheet" href="/static/style.css?v=20261202-remove-traffic-bot" />
   <link rel="stylesheet" href="/static/identity.css?v=identity-delete-1" />
-  <link rel="stylesheet" href="/static/multistream.css?v=run-pipeline-1" />
+  <link rel="stylesheet" href="/static/multistream.css?v=run-pipeline-image-preview-2" />
 </head>
 <body>
   <div id="app"></div>
@@ -88,6 +88,7 @@
           <multi-stream-inference v-if="view==='multistream'" @open-run="openMultistreamRun" @open-view="switchView"></multi-stream-inference>
           <identity-analysis v-if="view==='identity'"></identity-analysis>
           <iframe v-if="view==='camera-test'" title="VST 摄像机预览" src="/static/camera-test.html" style="display:block;width:100%;height:calc(100vh - 170px);min-height:560px;border:0;border-radius:10px;background:#08111f"></iframe>
+          <iframe v-if="view==='hw-decode-test'" title="摄像机直连硬解测试" src="/static/hardware-decode-test.html" style="display:block;width:100%;height:calc(100vh - 170px);min-height:560px;border:0;border-radius:10px;background:#08111f"></iframe>
           <!-- ===== 大屏 ===== -->
           <div v-if="view==='dashboard'" class="dash-view">
             <div class="dash-titlebar">
@@ -810,37 +811,6 @@
         <div v-if="!notifications.length" class="empty-hint center">暂无通知</div>
       </el-drawer>
 
-      <!-- 交通机器人浮窗 -->
-      <div v-if="authed && !['safety', 'identity'].includes(view)" class="bot-fab" :class="{open: botOpen}">
-        <div v-if="!botOpen" class="bot-launcher" @click="botOpen = true">
-          <div class="bot-avatar"><span>交</span></div>
-          <div class="bot-launcher-hint"><b>交通机器人</b><em><i class="ai-dot"></i>问我实时检测</em></div>
-        </div>
-        <div v-else class="bot-panel">
-          <div class="bot-header">
-            <div class="bot-avatar sm"><span>交</span></div>
-            <div class="bot-title"><b>交通机器人</b><em><i class="ai-dot"></i>交通视觉智能体驱动</em></div>
-            <button class="bot-x" @click="botOpen=false">−</button>
-          </div>
-          <div class="bot-messages">
-            <div class="bot-msg bot-bot">👋 我是交通机器人，了解本系统实时检测、告警、数据源情况，直接问我就行。</div>
-            <template v-for="(m,i) in botMessages" :key="i">
-              <div class="bot-msg" :class="m.role==='user'?'bot-user':'bot-bot'">{{ m.text }}</div>
-            </template>
-            <div v-if="botLoading" class="bot-msg bot-bot bot-typing">机器人思考中<span class="dots">…</span></div>
-          </div>
-          <div class="bot-quick">
-            <button @click="askBot('当前有哪些活跃告警？')">活跃告警</button>
-            <button @click="askBot('数据源在线情况？')">数据源</button>
-            <button @click="askBot('今天检测到多少事件？')">今日事件</button>
-          </div>
-          <div class="bot-input">
-            <input v-model="botInput" placeholder="问我实时检测情况…" @keyup.enter="sendBot" />
-            <button @click="sendBot">发送</button>
-          </div>
-        </div>
-      </div>
-
       <!-- 复核详情对话框 -->
       <el-dialog v-model="reviewDlg" :title="'事件复核 #'+(reviewEv&&reviewEv.id||'')" width="720px">
         <div v-if="reviewEv" class="review-dlg">
@@ -1008,9 +978,9 @@
   <script src="/static/vendor/vue.global.js"></script>
   <script src="/static/vendor/element-plus.js"></script>
   <script src="/static/stream.js"></script>
-  <script src="/static/multistream.js?v=run-pipeline-vst-webrtc-1"></script>
+  <script src="/static/multistream.js?v=run-pipeline-vst-webrtc-image-preview-2"></script>
   <script src="/static/identity.js?v=identity-hide-intervals-20261130"></script>
   <script src="/static/vst-webrtc.js?v=all-streams-1"></script>
-  <script src="/static/app.js?v=all-streams-vst-webrtc-1"></script>
+  <script src="/static/app.js?v=direct-gstreamer-hw-decode-test-remove-bot-2"></script>
 </body>
 </html>
