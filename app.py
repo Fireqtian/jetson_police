@@ -125,6 +125,10 @@ def _startup() -> None:
     )
     if config.AUTH_DISABLED:
         log.warning("AUTH_DISABLED=1：免登录模式，所有访问者均以管理员 %s 身份操作", config.ADMIN_USER)
+    if config.SMALL_MODEL_WARMUP:
+        import warmup
+        threading.Thread(target=warmup.warm_small_models, name="small-model-warmup", daemon=True).start()
+        log.info("已启动小模型常驻预热线程")
 
 
 @app.on_event("shutdown")

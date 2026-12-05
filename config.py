@@ -164,6 +164,9 @@ STRESS_MAX_CONCURRENCY = int(os.getenv("STRESS_MAX_CONCURRENCY", "16"))
 STRESS_FRAMES_PER_STREAM = int(os.getenv("STRESS_FRAMES_PER_STREAM", "30"))
 
 # ---- 场景巡逻：2B 高频描述 + 4B 定点复核 ----
+# 小模型常驻预热（web 启动后加载刀具/人体/斗殴模型，避免首个任务懒加载延迟）
+SMALL_MODEL_WARMUP = os.getenv("SMALL_MODEL_WARMUP", "1").lower() in ("1", "true", "yes")
+
 SCENE_PATROL_ENABLED = os.getenv("SCENE_PATROL_ENABLED", "1").lower() in ("1", "true", "yes")
 VLM_2B_BASE_URL = os.getenv("VLM_2B_BASE_URL", "http://127.0.0.1:8003/v1").strip()
 VLM_2B_MODEL = os.getenv("VLM_2B_MODEL", "qwen3.5-2b").strip()
