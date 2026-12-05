@@ -473,6 +473,24 @@ async def vst_preview_proxy(api_path: str, request: Request):
     status_code, payload, content_type = await run_in_threadpool(
         _vst_request, method, api_path, request.url.query, body, stream_id
     )
+    # 双网卡机器上 VST 会同时通告多个网段地址，只保留浏览器实际访问的那个，
+    # 否则客户端可能在不可达的候选上做连通性检查而超时。
+    if status_code == 200 and method == "GET" and api_path.endswith("iceCandidate"):
+        try:
+            host = request.url.hostname or ""
+            items = json.loads(payload)
+            if isinstance(items, list) and host:
+                kept = []
+                for item in items:
+                    cand = str((item or {}).get("candidate") or "")
+                    parts = cand.split()
+                    if len(parts) >= 5 and parts[4] == host:
+                        kept.append(item)
+                if kept:
+                    payload = json.dumps(kept).encode("utf-8")
+                    log.info("ICE 候选过滤: %d -> %d (host=%s)", len(items), len(kept), host)
+        except Exception:
+            log.exception("ICE 候选过滤失败，回退原始响应")
     return Response(content=payload, status_code=status_code, media_type=content_type.split(";", 1)[0])
 
 

@@ -67,6 +67,10 @@ def resolve_stream_uri(uri: str) -> str:
         return value
     host = parsed.hostname
     mapping = _fetch_map()
+    # 未登记到 VST 的第三方 RTSP 源（如本机虚拟流）直接透传，不强制走 VST 代理。
+    known_hosts = {key[0] for key in mapping}
+    if host not in known_hosts:
+        return value
     # Only accept the proxy route when its host is one VST advertised itself.
     if parsed.path.startswith("/live/") and any(
         urlsplit(proxy).hostname == host for proxy in mapping.values()

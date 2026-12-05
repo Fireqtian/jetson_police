@@ -107,6 +107,18 @@ class ActionWorker:
         self.thread.join(timeout=2)
 
 
+def _remote(name, confidence, tiled):
+    """优先用系统 python 的 TensorRT 子进程推理，不可用时返回 None 回退 ONNX。"""
+    try:
+        import remote_models
+        if remote_models.enabled():
+            return remote_models.make(name, confidence, tiled)
+    except Exception:
+        import logging
+        logging.getLogger("traffic.gpu").warning("TensorRT 子进程不可用，回退 ONNX CPU 推理", exc_info=True)
+    return None
+
+
 class InferenceHub:
     def __init__(self):
         self._lock = threading.RLock()
@@ -129,9 +141,10 @@ class InferenceHub:
             model = self._knives.get(key)
             if model is None:
                 if kind == "trained-u8":
-                    model = TensorRTYoloDetector(ROOT / "models/knife-yolov8n-u8/model.onnx",
-                                                 self.engine_dir() / "knife-yolov8n-u8.plan",
-                                                 confidence=confidence, tiled=tiled)
+                    model = _remote("knife", confidence, tiled)
+                    if model is None:
+                        model = YoloDetector(ROOT / "models/knife-yolov8n/model.onnx",
+                                             confidence=confidence, tiled=tiled, backend="cpu")
                 elif kind == "trained":
                     model = YoloDetector(ROOT / "models/knife-yolov8n/model.onnx", confidence=confidence, tiled=tiled)
                 elif kind == "yolo":
@@ -146,12 +159,14 @@ class InferenceHub:
             return model
 
     def people(self):
-        from stream_models import TensorRTYoloDetector
+        from stream_models import YoloDetector
         with self._lock:
             if self._people is None:
-                self._people = TensorRTYoloDetector(ROOT / "models/people-yolov8n.onnx",
-                                                    self.engine_dir() / "people-yolov8n.plan",
-                                                    target_label="person", confidence=.3)
+                model = _remote("people", .3, False)
+                if model is None:
+                    model = YoloDetector(ROOT / "models/people-yolov8n.onnx",
+                                         target_label="person", confidence=.3, backend="cpu")
+                self._people = model
             return self._people
 
     def fight(self):

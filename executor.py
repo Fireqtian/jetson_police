@@ -172,6 +172,7 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
     events = processed = vlm_calls = 0
     vlm_calls_lock = threading.Lock()
     frame_index = -1
+    read_failures = 0
     last_pts = -1.
     interrupted = event_found = False
     try:
@@ -301,7 +302,28 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
             if not ok or frame is None:
                 if frame is None and read_failure_reason == "not_started":
                     read_failure_reason = "frame_none"
+                if live and not cancelled() and read_failures < config.STREAM_MAX_READ_FAILURES:
+                    read_failures += 1
+                    log.warning("[%s] 直播流读帧失败(%s)，第 %d/%d 次重连", run_id, read_failure_reason,
+                                read_failures, config.STREAM_MAX_READ_FAILURES)
+                    try:
+                        capture.release()
+                    except Exception:
+                        pass
+                    time.sleep(min(2.0, 0.5 * read_failures))
+                    new_cap = video.open_capture(file_path, cancelled=cancelled)
+                    if new_cap is not None and new_cap.isOpened():
+                        capture = new_cap
+                        read_failures = 0
+                        read_failure_reason = "reconnected"
+                        log.info("[%s] 直播流重连成功，继续分析", run_id)
+                        continue
+                    if new_cap is not None:
+                        new_cap.release()
+                    read_failure_reason = "reconnect_failed"
+                    continue
                 break
+            read_failures = 0
             capture_height, capture_width = frame.shape[:2]
             pts = float(capture.get(cv2.CAP_PROP_POS_MSEC) or 0.) / 1000.
             if not math.isfinite(pts) or pts <= last_pts:

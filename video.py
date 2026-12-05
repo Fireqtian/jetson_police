@@ -1,9 +1,13 @@
 """视频抽帧：固定间隔、带时间戳的生成器。seek 优先，失败回退顺序读。"""
+import json
 import logging
 import os
+import struct
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Dict, Iterator, Optional, Set, Tuple
 
 import config
@@ -204,6 +208,12 @@ class GStreamerCapture:
         self._cached_frame = frame if ok else None
         return ok
 
+    def retrieve(self):
+        if self._cached_frame is not None:
+            frame, self._cached_frame = self._cached_frame, None
+            return True, frame
+        return False, None
+
     def read(self):
         if self._cached_frame is not None:
             frame, self._cached_frame = self._cached_frame, None
@@ -223,6 +233,124 @@ class GStreamerCapture:
             self._bus = None
 
 
+
+class GstPipeCapture:
+    """系统 python3 子进程执行 GStreamer 硬解（nvv4l2decoder），本进程只读管道。"""
+
+    def __init__(self, path: str):
+        self._proc = None
+        self._width = self._height = 0
+        self._fps = 0.0
+        self._pos_msec = 0.0
+        self._cached = None
+        self._released = False
+        self.last_error = ""
+        self.decoder_name = "pending"
+        self._path = path
+        self._open()
+
+    def _open(self):
+        python = os.environ.get("TRAFFIC_GST_PYTHON") or "/usr/bin/python3"
+        script = Path(__file__).resolve().parent / "tools" / "gst_reader.py"
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
+        self._proc = subprocess.Popen([python, str(script), self._path], env=env,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        header = self._proc.stdout.readline()
+        if not header:
+            raise RuntimeError("GStreamer 子进程无响应")
+        meta = json.loads(header.decode("utf-8", "replace"))
+        self._width = int(meta.get("width") or 0)
+        self._height = int(meta.get("height") or 0)
+        self._fps = float(meta.get("fps") or 0.0)
+        self.decoder_name = str(meta.get("decoder") or "unknown")
+        if self._width <= 0 or self._height <= 0:
+            raise RuntimeError("GStreamer 子进程未报告分辨率")
+
+    def _read_exact(self, count: int):
+        chunks, remain = [], count
+        while remain > 0:
+            chunk = self._proc.stdout.read(remain)
+            if not chunk:
+                return None
+            chunks.append(chunk)
+            remain -= len(chunk)
+        return b"".join(chunks)
+
+    def _pull(self):
+        if self._released or self._proc is None or self._proc.stdout is None:
+            return False, None
+        header = self._read_exact(8)
+        if header is None:
+            self.last_error = self.last_error or "GStreamer 子进程已退出"
+            return False, None
+        pts = struct.unpack("<d", header)[0]
+        data = self._read_exact(self._width * self._height * 3)
+        if data is None:
+            self.last_error = self.last_error or "GStreamer 子进程帧数据不足"
+            return False, None
+        frame = np.frombuffer(data, dtype=np.uint8).reshape(self._height, self._width, 3).copy()
+        self._pos_msec = max(0.0, float(pts) * 1000.0)
+        return True, frame
+
+    def read(self):
+        if self._cached is not None:
+            frame, self._cached = self._cached, None
+            return True, frame
+        return self._pull()
+
+    def grab(self):
+        ok, frame = self._pull()
+        if ok:
+            self._cached = frame
+        return ok
+
+    def retrieve(self):
+        if self._cached is not None:
+            frame, self._cached = self._cached, None
+            return True, frame
+        return False, None
+
+    def isOpened(self):
+        return bool(self._proc is not None and not self._released)
+
+    def getBackendName(self):
+        return "GSTREAMER-PIPE"
+
+    def get(self, prop: int) -> float:
+        if prop == cv2.CAP_PROP_FRAME_WIDTH:
+            return float(self._width)
+        if prop == cv2.CAP_PROP_FRAME_HEIGHT:
+            return float(self._height)
+        if prop == cv2.CAP_PROP_FPS:
+            return float(self._fps)
+        if prop == cv2.CAP_PROP_POS_MSEC:
+            return float(self._pos_msec)
+        if prop == cv2.CAP_PROP_FRAME_COUNT:
+            return 0.0
+        if prop == cv2.CAP_PROP_BUFFERSIZE:
+            return 1.0
+        return 0.0
+
+    def set(self, _prop: int, _value: float) -> bool:
+        return False
+
+    def release(self):
+        self._released = True
+        self._cached = None
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+
 def open_capture(
     path: str, cancelled: Optional[Callable[[], bool]] = None,
 ) -> Optional[cv2.VideoCapture]:
@@ -230,15 +358,16 @@ def open_capture(
     if _is_cancelled(cancelled):
         return None
     path = vst.resolve_stream_uri(normalize_stream_url(path))
-    if is_stream_path(path):
-        if config.USE_GSTREAMER and getattr(cv2, "CAP_GSTREAMER", None) is not None:
+    if is_stream_path(path) and config.USE_GSTREAMER:
+        for label, factory in (("in-process", GStreamerCapture), ("subprocess", GstPipeCapture)):
             cap = None
             try:
-                cap = GStreamerCapture(path)
+                cap = factory(path)
                 if not _is_cancelled(cancelled) and cap.isOpened():
+                    log.info("GStreamer 硬解启用（%s，解码器 %s）", label, cap.decoder_name)
                     return cap
             except Exception as exc:
-                log.warning("GStreamer 硬件解码打开失败，回退 FFmpeg（%s）", type(exc).__name__)
+                log.info("GStreamer 硬解不可用（%s）：%s", label, type(exc).__name__)
             if cap is not None:
                 cap.release()
             if _is_cancelled(cancelled):

@@ -191,14 +191,14 @@ createApp({
     const uploadTask = ref("builtin9");
     const UI_PROFILES = {
       "safety-stream": {
-        brand: "公安逐帧刀具与斗殴智能巡检系统",
+        brand: "智慧公安刀具与斗殴巡检系统",
         title: "城市公安全域智能体指挥中枢",
         agent: "公安视觉智能体",
       },
       default: {
-        brand: "城市交通智能体指挥中枢",
-        title: "城市交通全域智能体指挥中枢",
-        agent: "交通视觉智能体",
+        brand: "智慧公安刀具与斗殴巡检系统",
+        title: "城市公安全域智能体指挥中枢",
+        agent: "公安视觉智能体",
       },
     };
     const uiProfile = computed(() => UI_PROFILES[uploadTask.value] || UI_PROFILES.default);
@@ -355,7 +355,10 @@ createApp({
     function localVideoUrl(row) {
       const fp = row && row.file_path;
       if (!fp || /^(https?|rtsp|rtmp|tcp|udp):\/\//i.test(fp)) return "";
-      return "/uploads/" + fp.split("/").pop();
+      const marker = "/uploads/";
+      const at = fp.lastIndexOf(marker);
+      const rel = at >= 0 ? fp.slice(at + marker.length) : fp.split("/").pop();
+      return "/uploads/" + rel.split("/").map(encodeURIComponent).join("/");
     }
     function nativeVideoUrl(row) {
       const url = String((row && (row.uri || row.file_path)) || "").trim();

@@ -118,8 +118,9 @@ class YoloDetector:
         trained_paths = ('knife-yolov8n/model.onnx','knife-yolov8n-u8/model.onnx')
         trained = path in tuple((ROOT/'models'/name).resolve() for name in trained_paths)
         if trained:
-            if backend != "cuda":
-                raise ValueError("The trained knife artifact requires CUDA:0; no CPU fallback")
+            # JetPack 7（TensorRT 11）无可用 TRT 引擎，允许 CPU 推理
+            if backend not in ("cuda", "cpu"):
+                raise ValueError("backend must be cuda or cpu")
             manifest_path = ROOT / "models/manifest.json"
             records = json.loads(manifest_path.read_text(encoding="utf-8"))["models"]
             matches = [m for m in records if isinstance(m, dict)

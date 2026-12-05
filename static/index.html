@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>城市交通多模态智能体指挥中枢</title>
+  <title>智慧公安刀具与斗殴巡检系统</title>
   <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/logo.svg" />
   <link rel="stylesheet" href="/static/vendor/element-plus.css" />
@@ -20,7 +20,7 @@
       <div v-if="!authed" class="login-wrap">
         <form class="login-card" @submit.prevent="doLogin">
           <img class="login-logo" src="/static/logo.svg" alt="系统图标" />
-          <div class="login-title">城市交通多模态智能体指挥中枢</div>
+          <div class="login-title">智慧公安刀具与斗殴巡检系统</div>
           <el-input v-model="loginForm.user" placeholder="用户名" size="large" class="login-input" />
           <el-input v-model="loginForm.pass" placeholder="密码" type="password" size="large" show-password class="login-input" @keyup.enter="doLogin" />
           <el-button type="primary" size="large" class="login-btn" :loading="loginForm.loading" native-type="submit">登 录</el-button>
@@ -524,7 +524,7 @@
               <div class="stat-card"><div class="stat-num">{{ sampleStats.pos }}</div><div class="stat-lbl">正样本</div></div>
               <div class="stat-card"><div class="stat-num neg">{{ sampleStats.neg }}</div><div class="stat-lbl">负样本(误报)</div></div>
               <div class="stat-card"><div class="stat-num">{{ sampleStats.unexported }}</div><div class="stat-lbl">待导出</div></div>
-              <el-button type="primary" @click="exportSamples" :loading="exporting" :disabled="!sampleStats.unexported">导出 交通视觉智能体 数据集</el-button>
+              <el-button type="primary" @click="exportSamples" :loading="exporting" :disabled="!sampleStats.unexported">导出 公安视觉智能体 数据集</el-button>
             </div>
             <div class="events">
               <div v-for="s in sampleItems" :key="s.id" class="event-card" :class="s.label==='pos'?'sev-L3':'sev-L1'">
@@ -978,9 +978,9 @@
   <script src="/static/vendor/vue.global.js"></script>
   <script src="/static/vendor/element-plus.js"></script>
   <script src="/static/stream.js"></script>
-  <script src="/static/multistream.js?v=run-pipeline-vst-webrtc-image-preview-2"></script>
+  <script src="/static/multistream.js?v=run-pipeline-vst-webrtc-image-preview-4"></script>
   <script src="/static/identity.js?v=identity-hide-intervals-20261130"></script>
   <script src="/static/vst-webrtc.js?v=all-streams-1"></script>
-  <script src="/static/app.js?v=direct-gstreamer-hw-decode-test-remove-bot-2"></script>
+  <script src="/static/app.js?v=police-rebrand-4"></script>
 </body>
 </html>

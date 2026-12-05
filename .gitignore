@@ -29,3 +29,7 @@ venv/
 # Vendored experiment dependencies and downloaded identity checkpoints
 /experiments/identity_sota/deps/
 /models/identity/*.pth.tar
+
+# Local backup copies
+*.bak-*
+*.bak
