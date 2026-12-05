@@ -416,7 +416,10 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
                     picks = [round(i*(len(scene_frames)-1)/4) for i in range(5)] if len(scene_frames) > 1 else [0]*5
                     samples = [scene_frames[i] for i in picks]
                     audit_due = ((slot - audit_offset) % config.SCENE_4B_AUDIT_SLOTS) == 0
+                    patrol_due = ((slot - audit_offset) % config.SCENE_PATROL_EVERY_SLOTS) == 0
                     pending_scene[:] = [f for f in pending_scene if not f.done()]
+                    if not patrol_due:
+                        continue
                     if len(pending_scene) >= 2:
                         log.warning("[%s] 场景描述积压 %d 个，跳过本轮巡逻", run_id, len(pending_scene))
                     else:

@@ -172,6 +172,7 @@ VLM_2B_TIMEOUT = float(os.getenv("VLM_2B_TIMEOUT", "20"))
 VLM_2B_MAX_INFLIGHT = int(os.getenv("VLM_2B_MAX_INFLIGHT", "3"))
 VLM_2B_MAX_IMAGES = int(os.getenv("VLM_2B_MAX_IMAGES", "6"))
 SCENE_2B_MAX_TOKENS = int(os.getenv("SCENE_2B_MAX_TOKENS", "160"))
+SCENE_PATROL_EVERY_SLOTS = max(1, int(os.getenv("SCENE_PATROL_EVERY_SLOTS", "1")))
 SCENE_2B_FRAMES = max(2, int(os.getenv("SCENE_2B_FRAMES", "4")))
 SCENE_2B_MAX_EDGE = int(os.getenv("SCENE_2B_MAX_EDGE", "448"))
 # 2B 判定这些风险时升级 4B 复核
