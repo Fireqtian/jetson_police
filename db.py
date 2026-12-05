@@ -410,6 +410,13 @@ def get_task(task_id: str) -> Optional[dict]:
         return dict(row) if row else None
 
 
+def mark_scene_running(task_id: str) -> None:
+    """只把场景描述状态置为 running，保留上一次的描述与风险，避免轮询期间前端显示空白。"""
+    with _write_lock, _connect() as conn:
+        conn.execute("UPDATE analysis_tasks SET scene_description_status=?, updated_at=? WHERE id=?",
+                     ("running", _now(), task_id))
+
+
 def update_scene_description(task_id: str, status: str, description: str = "", risk_level: str = "") -> None:
     with _write_lock, _connect() as conn:
         conn.execute("UPDATE analysis_tasks SET scene_description=?, scene_description_status=?, scene_risk_level=?, updated_at=? WHERE id=?",

@@ -163,5 +163,31 @@ EMERGENCY_PLAN_TEMPERATURE = float(os.getenv("EMERGENCY_PLAN_TEMPERATURE", "0.2"
 STRESS_MAX_CONCURRENCY = int(os.getenv("STRESS_MAX_CONCURRENCY", "16"))
 STRESS_FRAMES_PER_STREAM = int(os.getenv("STRESS_FRAMES_PER_STREAM", "30"))
 
+# ---- 场景巡逻：2B 高频描述 + 4B 定点复核 ----
+SCENE_PATROL_ENABLED = os.getenv("SCENE_PATROL_ENABLED", "1").lower() in ("1", "true", "yes")
+VLM_2B_BASE_URL = os.getenv("VLM_2B_BASE_URL", "http://127.0.0.1:8003/v1").strip()
+VLM_2B_MODEL = os.getenv("VLM_2B_MODEL", "qwen3.5-2b").strip()
+VLM_2B_API_KEY = os.getenv("VLM_2B_API_KEY", "EMPTY")
+VLM_2B_TIMEOUT = float(os.getenv("VLM_2B_TIMEOUT", "20"))
+VLM_2B_MAX_INFLIGHT = int(os.getenv("VLM_2B_MAX_INFLIGHT", "3"))
+VLM_2B_MAX_IMAGES = int(os.getenv("VLM_2B_MAX_IMAGES", "6"))
+SCENE_2B_MAX_TOKENS = int(os.getenv("SCENE_2B_MAX_TOKENS", "160"))
+SCENE_2B_FRAMES = max(2, int(os.getenv("SCENE_2B_FRAMES", "4")))
+SCENE_2B_MAX_EDGE = int(os.getenv("SCENE_2B_MAX_EDGE", "448"))
+# 2B 判定这些风险时升级 4B 复核
+SCENE_ESCALATE_RISK = {x.strip() for x in os.getenv("SCENE_ESCALATE_RISK", "中,高").split(",") if x.strip()}
+# 每 SCENE_4B_AUDIT_SLOTS 个槽位（槽位=10s）强制 4B 抽检一次，6 -> 60s
+SCENE_4B_AUDIT_SLOTS = max(1, int(os.getenv("SCENE_4B_AUDIT_SLOTS", "6")))
+# 2B 连续失败多少次后熔断，以及熔断时长
+SCENE_PATROL_FAIL_LIMIT = int(os.getenv("SCENE_PATROL_FAIL_LIMIT", "3"))
+SCENE_PATROL_FAIL_COOLDOWN_SEC = float(os.getenv("SCENE_PATROL_FAIL_COOLDOWN_SEC", "60"))
+# 2B 判低风险但描述命中这些词时，仍升级 4B 复核
+SCENE_ESCALATE_KEYWORDS = tuple(
+    w.strip() for w in os.getenv(
+        "SCENE_ESCALATE_KEYWORDS",
+        "倒地,摔倒,推搡,扭打,打斗,冲突,持械,持刀,追赶,群殴,拳击,殴打,挥拳,互殴",
+    ).split(",") if w.strip()
+)
+
 for _d in (UPLOAD_DIR, SNAPSHOT_DIR, STATIC_DIR, SAMPLES_IMG_DIR, EXPORTS_DIR, GALLERY_DIR, BENCHMARK_DIR / "images"):
     _d.mkdir(parents=True, exist_ok=True)

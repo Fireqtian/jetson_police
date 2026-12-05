@@ -8,6 +8,7 @@ import math
 import threading
 import time
 import traceback
+import zlib
 from collections import deque
 from datetime import datetime
 
@@ -30,6 +31,28 @@ from video import VideoProcessor
 log = logging.getLogger("traffic.executor")
 STOP_REQUESTED = False
 STOP_ON_EVENT = set()
+
+
+_SCENE_NEGATIONS = ("无", "没有", "没", "未见", "未发现", "不存在", "排除", "不是", "非")
+
+
+def _scene_keyword_hit(text: str) -> bool:
+    """2B 判低风险、但描述里出现暴力相关词时仍升级 4B 复核。
+
+    带否定的表述（如“无人员跑动或冲突迹象”）不算命中。
+    """
+    content = str(text or "")
+    for word in config.SCENE_ESCALATE_KEYWORDS:
+        start = 0
+        while True:
+            index = content.find(word, start)
+            if index < 0:
+                break
+            prefix = content[max(0, index - 6):index]
+            if not any(neg in prefix for neg in _SCENE_NEGATIONS):
+                return True
+            start = index + len(word)
+    return False
 
 
 def vlm_owner(run_id: str) -> str:
@@ -164,7 +187,11 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
     capture_width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     capture_height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="safety-describe")
+    pool_scene = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scene-patrol")
     pending = []
+    pending_scene = []
+    # 每路的 4B 抽检错峰：按 run_id 算一个 0..N-1 的偏移，避免所有通道同一秒触发 4B
+    audit_offset = zlib.crc32(run_id.encode("utf-8")) % config.SCENE_4B_AUDIT_SLOTS
     scene_frames = []
     final_scene_frames = deque(maxlen=30)
     scene_slot = 0
@@ -219,14 +246,15 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
                                      "status": status, "event_type": etype, "confidence": _safety_confidence(event)[0],
                                      "has_event": True, "summary": text[:160], "latency_ms": latency, "output": output[:600]})
 
-        def describe_scene(samples):
+        def describe_scene_4b(samples, reason='audit'):
+            """4B 复核：给最终描述与风险定级，高风险时建事件/转告警。"""
             started = time.monotonic()
+            raw, result, status = '', {}, 'called'
             try:
                 count_vlm_call()
                 raw = vlm.get_engine().generate(scene_description_messages(samples), max_tokens=192, temperature=0, owner=owner, priority='batch').strip()
                 result = parse_scene_description(raw)
                 db.update_scene_description(run_id, 'ready', result['description'], result['risk_level'])
-                status = 'called'
                 if result['risk_level'] == '高':
                     views = description_views([{'time':t,'image':img,'view':'场景画面'} for t,img in samples])
                     event = {'kind':'scene_high_risk'}
@@ -261,9 +289,51 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
             except Exception:
                 scene_summary = raw
             _vlm_log_append(run_id, {'t': datetime.now().strftime('%H:%M:%S'), 'ts': samples[-1][0] if samples else 0., 'status': status,
-                                     'event_type': '场景判断', 'risk_level': result.get('risk_level') if status == 'called' else None,
-                                     'confidence': None, 'has_event': False,
+                                     'event_type': '场景判断', 'confidence': None, 'has_event': False,
+                                     'risk_level': result.get('risk_level') if status == 'called' else None,
+                                     'model': '4b', 'reason': reason,
                                      'summary': scene_summary[:160], 'latency_ms': round((time.monotonic()-started)*1000), 'output': raw[:600]})
+
+        def describe_scene_patrol(samples, audit_due=False):
+            """2B 先出描述（快），命中升级条件时再交给 4B 复核（准）。"""
+            if not vlm.patrol_2b_available():
+                describe_scene_4b(samples, 'fallback' if config.SCENE_PATROL_ENABLED else 'disabled')
+                return
+            started = time.monotonic()
+            raw = ''
+            # 2B 只要够判断就行：取 4 帧、缩到 448，比 5 帧 512 快一倍多
+            picks2b = [samples[round(i * (len(samples) - 1) / max(1, config.SCENE_2B_FRAMES - 1))]
+                       for i in range(min(config.SCENE_2B_FRAMES, len(samples)))]
+            frames2b = [(t, _small(img, config.SCENE_2B_MAX_EDGE)) for t, img in picks2b]
+            try:
+                count_vlm_call()
+                raw = vlm.get_engine_2b().generate(
+                    scene_description_messages(frames2b),
+                    max_tokens=config.SCENE_2B_MAX_TOKENS, temperature=0,
+                    owner=owner, priority='batch').strip()
+                result = parse_scene_description(raw)
+            except VLMCancelled:
+                return
+            except Exception as error:
+                vlm.patrol_2b_result(False)
+                log.warning("[%s] 2B 场景巡逻失败，回落 4B：%s", run_id, error)
+                describe_scene_4b(samples, 'fallback')
+                return
+            vlm.patrol_2b_result(True)
+            risk = result['risk_level']
+            db.update_scene_description(run_id, 'ready', result['description'], risk)
+            _vlm_log_append(run_id, {'t': datetime.now().strftime('%H:%M:%S'),
+                                     'ts': samples[-1][0] if samples else 0., 'status': 'called',
+                                     'event_type': '场景判断', 'confidence': None, 'has_event': False,
+                                     'risk_level': risk, 'model': '2b',
+                                     'summary': result['description'][:160],
+                                     'latency_ms': round((time.monotonic() - started) * 1000),
+                                     'output': raw[:600]})
+            escalate = (risk in config.SCENE_ESCALATE_RISK) or audit_due or _scene_keyword_hit(result['description'])
+            if not escalate:
+                return
+            log.info("[%s] 场景巡逻升级 4B：risk=%s audit=%s", run_id, risk, audit_due)
+            describe_scene_4b(samples, 'audit' if audit_due else 'risk')
 
         stream_started = time.monotonic()
         diagnostic_window_started = stream_started
@@ -342,9 +412,15 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
             if scene_submitted_slot != slot and pts >= slot * 10 + 3.0:
                 scene_submitted_slot = slot
                 if config.VLM_ENABLED and scene_frames:
-                    db.update_scene_description(run_id, 'running')
+                    db.mark_scene_running(run_id)
                     picks = [round(i*(len(scene_frames)-1)/4) for i in range(5)] if len(scene_frames) > 1 else [0]*5
-                    pending.append(pool.submit(describe_scene, [scene_frames[i] for i in picks]))
+                    samples = [scene_frames[i] for i in picks]
+                    audit_due = ((slot - audit_offset) % config.SCENE_4B_AUDIT_SLOTS) == 0
+                    pending_scene[:] = [f for f in pending_scene if not f.done()]
+                    if len(pending_scene) >= 2:
+                        log.warning("[%s] 场景描述积压 %d 个，跳过本轮巡逻", run_id, len(pending_scene))
+                    else:
+                        pending_scene.append(pool_scene.submit(describe_scene_patrol, samples, audit_due))
                 elif config.VLM_ENABLED:
                     db.update_scene_description(run_id, 'failed', '当前片段没有可用画面')
                 else:
@@ -433,21 +509,21 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
         if not interrupted and not event_found and not cancelled() and config.VLM_ENABLED and final_scene_frames:
             final_samples = list(final_scene_frames)
             picks = [round(i*(len(final_samples)-1)/4) for i in range(5)] if len(final_samples) > 1 else [0]*5
-            db.update_scene_description(run_id, 'running')
-            pending.append(pool.submit(describe_scene, [final_samples[i] for i in picks]))
+            db.mark_scene_running(run_id)
+            pending.append(pool.submit(describe_scene_4b, [final_samples[i] for i in picks], 'final'))
         elif scene_submitted_slot != scene_slot:
             scene_submitted_slot = scene_slot
             if config.VLM_ENABLED and scene_frames:
-                db.update_scene_description(run_id, 'running')
+                db.mark_scene_running(run_id)
                 picks = [round(i*(len(scene_frames)-1)/4) for i in range(5)] if len(scene_frames) > 1 else [0]*5
-                pending.append(pool.submit(describe_scene, [scene_frames[i] for i in picks]))
+                pending.append(pool.submit(describe_scene_4b, [scene_frames[i] for i in picks], 'final'))
             elif config.VLM_ENABLED:
                 db.update_scene_description(run_id, 'failed', '当前片段没有可用画面')
             else:
                 db.update_scene_description(run_id, 'disabled', '大模型未启用')
         db.update_task_metrics(run_id, sampled_frames=processed, yolo_checked_frames=processed)
         if not interrupted and not cancelled() and pending:
-            wait_futures(pending, timeout=config.VLM_TIMEOUT + 5)
+            wait_futures(pending + pending_scene, timeout=config.VLM_TIMEOUT + 5)
         if db.get_status(run_id) in (None, config.STATUS_CANCELLED):
             return
         if STOP_REQUESTED:
@@ -464,6 +540,7 @@ def _run_safety(run_id: str, run_row: dict, det: dict, file_path: str) -> None:
         if interrupted or cancelled():
             vlm.cancel(owner)
         pool.shutdown(wait=False, cancel_futures=True)
+        pool_scene.shutdown(wait=False, cancel_futures=True)
         if 'detector' in locals():
             detector.close()
         capture.release()

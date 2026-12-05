@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import threading
+import time
 from typing import Optional
 
 import cv2
@@ -16,6 +17,9 @@ log = logging.getLogger("traffic.vlm")
 
 _engine: Optional[VLLMModel] = None
 _engine_lock = threading.Lock()
+_engine_2b: Optional[VLLMModel] = None
+_2b_fail_count = 0
+_2b_cooldown_until = 0.0
 _shutdown_requested = False
 
 
@@ -40,13 +44,53 @@ def get_engine() -> VLLMModel:
         return _engine
 
 
+def get_engine_2b() -> VLLMModel:
+    """2B 场景巡逻专用引擎。独立实例 / 独立并发闸门，避免被 4B 的长请求堵住。"""
+    global _engine_2b
+    with _engine_lock:
+        if _shutdown_requested:
+            raise RuntimeError("VLM 客户端已关闭")
+        if _engine_2b is None:
+            _engine_2b = VLLMModel(
+                base_url=config.VLM_2B_BASE_URL,
+                model=config.VLM_2B_MODEL,
+                api_key=config.VLM_2B_API_KEY,
+                timeout=config.VLM_2B_TIMEOUT,
+                queue_timeout=config.VLM_QUEUE_TIMEOUT,
+                max_images=config.VLM_2B_MAX_IMAGES,
+                max_inflight=config.VLM_2B_MAX_INFLIGHT,
+                batch_limit=config.VLM_2B_MAX_INFLIGHT,
+            )
+        return _engine_2b
+
+
+def patrol_2b_available() -> bool:
+    """2B 是否可用：总开关打开且不在熔断期内。"""
+    return config.SCENE_PATROL_ENABLED and time.monotonic() >= _2b_cooldown_until
+
+
+def patrol_2b_result(ok: bool) -> None:
+    """记录 2B 巡逻结果，连续失败达到阈值后熔断一段时间。"""
+    global _2b_fail_count, _2b_cooldown_until
+    with _engine_lock:
+        if ok:
+            _2b_fail_count = 0
+            return
+        _2b_fail_count += 1
+        if _2b_fail_count >= config.SCENE_PATROL_FAIL_LIMIT:
+            _2b_cooldown_until = time.monotonic() + config.SCENE_PATROL_FAIL_COOLDOWN_SEC
+            _2b_fail_count = 0
+            log.warning("2B 场景巡逻连续失败，熔断 %.0fs 后重试", config.SCENE_PATROL_FAIL_COOLDOWN_SEC)
+
+
 def shutdown() -> None:
     global _shutdown_requested
     with _engine_lock:
         _shutdown_requested = True
-        engine = _engine
-    if engine is not None:
-        engine.shutdown()
+        engines = [_engine, _engine_2b]
+    for engine in engines:
+        if engine is not None:
+            engine.shutdown()
 
 
 def health_check(timeout: float = 3.0) -> dict:
