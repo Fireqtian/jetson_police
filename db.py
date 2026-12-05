@@ -417,8 +417,27 @@ def mark_scene_running(task_id: str) -> None:
                      ("running", _now(), task_id))
 
 
+_SCENE_RISK_ORDER = {"低": 1, "中": 2, "高": 3}
+
+
 def update_scene_description(task_id: str, status: str, description: str = "", risk_level: str = "") -> None:
+    """写场景描述与风险等级。
+
+    风险等级只升不降：新判定低于已记录等级时，保留上一条描述与等级，
+    避免任务收尾时的 final 扫描（只看最后 2 秒）把过程中已经发现的"中/高"覆盖掉。
+    """
     with _write_lock, _connect() as conn:
+        if status == "ready" and risk_level:
+            row = conn.execute(
+                "SELECT scene_risk_level FROM analysis_tasks WHERE id=?", (task_id,)).fetchone()
+            if row is not None:
+                prev = _SCENE_RISK_ORDER.get((row["scene_risk_level"] or "").strip(), 0)
+                curr = _SCENE_RISK_ORDER.get(str(risk_level).strip(), 0)
+                if curr < prev:
+                    conn.execute(
+                        "UPDATE analysis_tasks SET scene_description_status=?, updated_at=? WHERE id=?",
+                        (status, _now(), task_id))
+                    return
         conn.execute("UPDATE analysis_tasks SET scene_description=?, scene_description_status=?, scene_risk_level=?, updated_at=? WHERE id=?",
                      (description, status, risk_level, _now(), task_id))
 
